@@ -1,6 +1,6 @@
 [project]
 name = "igittigitt"
-version = "2.5.0"
+version = "2.5.1"
 description = "A spec-compliant .gitignore parser and path filter, 100% git-compatible, with an include/whitelist mode and a streaming, memory-bounded CLI"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -83,7 +83,7 @@ dev = [
   # Transitive CVE pins
   "jaraco-context>=6.1.2",       # CVE-2025-23949
   "urllib3>=2.8.0",              # CVE-2025-66471, CVE-2025-66418
-  "certifi>=2026.10.23",         # PYSEC-2026-4320
+  "certifi>=2026.11.20",         # PYSEC-2026-4320
   # Off: no package in uv.lock depends on these, so each pin only installed the package itself
   # (pynacl even needs a source build on 3.15t). Re-enable a pin when a dependency brings it in.
   # "python-multipart>=0.0.32",  # CVE-2025-24486

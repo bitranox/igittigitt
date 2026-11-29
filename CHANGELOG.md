@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-11-29
+
 ### Fixed
 
 - A pattern ending in `/**/` (e.g. `d/**/`) matches only the directories inside `d`, as git does.
