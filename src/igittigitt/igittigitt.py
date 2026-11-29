@@ -818,6 +818,10 @@ def get_rules_from_git_pattern(
     >>> get_rules_from_git_pattern(git_pattern='test/**', path_base_dir=pathlib.Path('/base_dir/'))
     [IgnoreRule(pattern_glob='/base_dir/test/**/*', ...)]
 
+    >>> # ... and with a trailing slash ("test/**/") only the directories inside test
+    >>> get_rules_from_git_pattern(git_pattern='test/**/', path_base_dir=pathlib.Path('/base_dir/'))
+    [IgnoreRule(pattern_glob='/base_dir/test/**/*', ..., match_file=False, ...)]
+
 
     """
     emit_self_rule = True
@@ -853,8 +857,8 @@ def get_rules_from_git_pattern(
 
     if git_pattern.endswith("/**"):
         # "abc/**" matches everything *inside* abc, but not abc itself: emit only
-        # the contents rule, never a rule that matches the directory abc.
-        match_file = False
+        # the contents rule, never a rule that matches the directory abc. A trailing
+        # slash ("abc/**/") still makes the contents rule match directories only.
         emit_self_rule = False
         emit_contents_rule = True
         git_pattern = git_pattern[:-3]
@@ -1022,7 +1026,7 @@ def create_rule_variations(
             pattern_glob=pattern_resolved + "/**/*",
             pattern_original=pattern_original,
             is_negation_rule=is_negation_rule,
-            match_file=True,
+            match_file=match_file,
             source_file=source_file,
             source_line_number=source_line_number,
         )
