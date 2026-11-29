@@ -163,6 +163,17 @@ SCENARIOS: dict[str, tuple[dict[str, str], list[str]]] = {
         {".gitignore": "cache/\n"},
         ["cache/x", "cache/sub/y", "sub/cache/z"],
     ),
+    # "d/**/" keeps its trailing slash: it matches the directories inside d, never a file
+    # directly in d
+    "trailing_slash_after_double_star": (
+        {".gitignore": "d/**/\n"},
+        ["d/f", "d/sub/f", "d/sub/deep/g", "e/d/f"],
+    ),
+    # ... so a negation like "!*/**/" re-includes directories, not the files "x/**" ignores
+    "negated_trailing_slash_after_double_star": (
+        {".gitignore": "x/**\n!*/**/\n"},
+        ["x/f", "x/sub/f", "y/f"],
+    ),
     "nested_gitignore_precedence": (
         {
             ".gitignore": "*.txt\n",

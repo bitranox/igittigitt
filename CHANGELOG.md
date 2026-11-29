@@ -8,6 +8,12 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Fixed
+
+- A pattern ending in `/**/` (e.g. `d/**/`) matches only the directories inside `d`, as git does.
+  The trailing slash was dropped for these patterns, so `d/**/` also ignored the files directly
+  in `d`, and a negation such as `!*/**/` re-included files that `x/**` ignores.
+
 ## [2.5.0] - 2026-11-26
 
 ### Added
