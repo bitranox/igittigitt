@@ -8,6 +8,13 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Changed
+
+- `match()` is faster for rules the name index cannot answer (patterns with a `/` inside, and
+  one-segment patterns with sets or several wildcards, such as `[Dd]ebug/x64` or `*.py[cod]`).
+  Each such rule now keeps its compiled regex and a literal piece of text that every match must
+  contain; a path without that text skips the regex. Results are unchanged.
+
 ## [2.7.1] - 2026-11-30
 
 ### Changed

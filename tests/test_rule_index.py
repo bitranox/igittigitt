@@ -10,15 +10,17 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import sys
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+import wcmatch.glob  # type: ignore
 
 import igittigitt
-from igittigitt.igittigitt import IgnoreRule, _globmatch
+from igittigitt.igittigitt import _WCMATCH_FLAGS, IgnoreRule, _globmatch, _haystack, _required_literal, _scan_needle
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -89,6 +91,59 @@ def test_an_include_parser_keeps_what_a_reverse_scan_keeps(tmp_path: Path) -> No
             expected = _reference_last_rule(parser.rules, path, is_file=True)
             found = parser._highest_match(path, is_file=True)
             assert (found[1] if found else None) is expected, path
+
+
+@pytest.mark.parametrize(
+    ("glob", "literal"),
+    [
+        ("/base/**/node_modules", "node_modules"),
+        ("/base/.yarn/*", ".yarn"),
+        ("/base/**/*.py[codz]", ".py"),
+        ("/base/[Dd]ebug/x64", "x64"),
+        ("/base/**/[Dd]ebug", "ebug"),
+        ("/base/**/[Ww][Ii][Nn]32", "32"),
+        ("/base/**/x[1]", "x"),
+        ("/base/**/[!a]*", "base"),  # a set that is not plain letters or digits hides the rest of its segment
+        ("/base/**/[a-z]b", "base"),
+        ("/base/**/a\\*b", "a*b"),  # an escaped star is a literal star
+        ("/base/**/*", "base"),
+        ("*", ""),
+        ("x\\", "x"),  # a lone trailing backslash adds nothing to the run before it
+        ("\\", ""),
+        ("/base/a\\\\b", "b"),  # an escaped backslash ends the run: a separator on Windows
+    ],
+)
+def test_the_required_literal_is_the_last_plain_run_of_one_segment(glob: str, literal: str) -> None:
+    assert _required_literal(glob) == literal
+
+
+_PROPERTY_SEGMENTS = [
+    "[Bb]in", "[Dd]ebug", "*.py[cod]", "[ab]c", "x[!y]z", "[]a]b", "a\\*b", "k*", "*elvin", "x64", "**",
+    "*.HxT", ".yarn", "*", "?b", chr(0xC4), "s*",
+]  # fmt: skip
+_PROPERTY_NAMES = [
+    "Bin", "bin", "BIN", "debug", "DEBUG", "x.pyc", "x.PYC", "bc", "Ac", "xaz", "]b", "a*b", "kelvin", "KELVIN",
+    chr(0x212A) + "elvin", "x64", "X64", "y.hxt", ".yarn", ".YARN", "ab", chr(0xE4), chr(0x17F) + "x",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("case_insensitive", [False, True])
+def test_a_path_the_regex_matches_holds_the_required_literal(case_insensitive: bool) -> None:
+    """The scan skips a rule's regex when the path lacks its literal; that may never skip a real match."""
+    # the base holds no letter a needle can be: under "/base/" a needle "s" is always found
+    flags = _WCMATCH_FLAGS | (wcmatch.glob.IGNORECASE if case_insensitive else 0)
+    rnd = random.Random(1130)
+    matched = 0
+    for _ in range(6000):
+        glob = "/q/" + "/".join(rnd.choice(_PROPERTY_SEGMENTS) for _ in range(rnd.randint(1, 3)))
+        path = "/q/" + "/".join(rnd.choice(_PROPERTY_NAMES) for _ in range(rnd.randint(1, 3)))
+        if re.compile(wcmatch.glob.translate([glob], flags=flags)[0][0]).match(path) is None:
+            continue
+        matched += 1
+        needle = _scan_needle(glob, case_insensitive)
+        haystack = _haystack(path, case_insensitive)
+        assert not needle or haystack is None or needle in haystack, (glob, path)
+    assert matched > 150
 
 
 def test_a_rule_added_after_a_match_is_seen(tmp_path: Path) -> None:

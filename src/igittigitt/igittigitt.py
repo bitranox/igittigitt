@@ -336,6 +336,74 @@ def _rule_shape(pattern_glob: str, case_insensitive: bool) -> _RuleShape:
     return _RuleShape("name", base, tail)
 
 
+#: A bracket set of plain ASCII letters and digits (``[Dd]``): it stands for one character and
+#: the text after its ``]`` is literal again. Any other set (``[!a]``, ``[a-z]``, ``[]a]``) is not
+#: parsed further; the rest of its segment yields no literal.
+_PLAIN_SET = re.compile(r"\[[A-Za-z0-9]+\]")
+
+
+def _required_literal(pattern_glob: str) -> str:
+    """The last run of literal characters in *pattern_glob* that lies within one path segment.
+
+    Every path the glob matches contains that run, so a path without it is no match and its
+    regex need not run. The run never spans a ``/``: wcmatch matches a separator as ``[/]+``.
+    Returns ``""`` when the glob has no such run.
+
+    >>> _required_literal("/base/**/*.py[codz]"), _required_literal("/base/[Dd]ebug/x64")
+    ('.py', 'x64')
+    >>> _required_literal("*")
+    ''
+    """
+    last = ""
+    run: list[str] = []
+    hidden = False  # the rest of this segment follows a set that is not parsed
+    position = 0
+    while position < len(pattern_glob):
+        char = pattern_glob[position]
+        escaped = char == "\\" and position + 1 < len(pattern_glob)
+        # wcmatch reads an escaped backslash as a separator on Windows, so it ends the run too
+        if char == "/" or (escaped and pattern_glob[position + 1] in "/\\"):
+            last, run, hidden = "".join(run) or last, [], False
+            position += 2 if escaped else 1
+        elif hidden:
+            position += 1
+        elif escaped:
+            run.append(pattern_glob[position + 1])
+            position += 2
+        elif char in "*?\\[":
+            last, run = "".join(run) or last, []
+            plain_set = _PLAIN_SET.match(pattern_glob, position) if char == "[" else None
+            hidden = char == "[" and plain_set is None
+            position = plain_set.end() if plain_set else position + 1
+        else:
+            run.append(char)
+            position += 1
+    return "".join(run) or last
+
+
+def _scan_needle(pattern_glob: str, case_insensitive: bool) -> str:
+    """The literal a path must contain for *pattern_glob* to match it, as ``_haystack`` spells it.
+
+    Under a case-insensitive glob it is lower-cased, and only an ASCII literal is kept: the regex
+    engine's case folding of other characters (the Kelvin sign, the long s) is not ``str.lower``.
+    """
+    literal = _required_literal(pattern_glob)
+    if not case_insensitive:
+        return literal
+    return literal.lower() if literal.isascii() else ""
+
+
+def _haystack(text: str, case_insensitive: bool) -> str | None:
+    """*text* in the form a ``_scan_needle`` is looked for in, or ``None`` when no needle may rule it out.
+
+    A case-insensitive regex folds some non-ASCII characters onto ASCII ones (the long s matches
+    ``s``) in ways ``str.lower`` does not, so non-ASCII text is never ruled out by a needle.
+    """
+    if not case_insensitive:
+        return text
+    return text.lower() if text.isascii() else None
+
+
 @dataclass(frozen=True, slots=True)
 class _NameEntry:
     """A rule that git decides by the path's last segment alone, below one base directory."""
@@ -347,12 +415,18 @@ class _NameEntry:
 
 @dataclass(frozen=True, slots=True)
 class _ScanEntry:
-    """A rule matched by regex: on the last segment (``name_pattern``) or, without one, on the full path."""
+    """A rule matched by regex: on the last segment (``on_name``) or on the full path.
+
+    ``needle`` is a literal the matched text must contain (``""`` for none): testing it is much
+    cheaper than the regex, and most paths lack it.
+    """
 
     index: int
     rule: IgnoreRule
     base_id: int
-    name_pattern: "re.Pattern[str] | None"
+    pattern: "re.Pattern[str]"
+    on_name: bool
+    needle: str
 
 
 class _RuleIndex:
@@ -417,12 +491,21 @@ class _RuleIndex:
 
     def _add(self, index: int, rule: IgnoreRule) -> None:
         shape = _rule_shape(rule.pattern_glob, self._case_insensitive)
+        case_insensitive = self._case_insensitive
         if shape.kind == "path":
-            self._scan.append(_ScanEntry(index, rule, -1, None))
+            needle = _scan_needle(rule.pattern_glob, case_insensitive)
+            pattern = _compiled_pattern(rule.pattern_glob)
+            self._scan.append(
+                _ScanEntry(index=index, rule=rule, base_id=-1, pattern=pattern, on_name=False, needle=needle)
+            )
             return
         base_id = self._base_id(shape.base)
         if shape.kind == "name":
-            self._scan.append(_ScanEntry(index, rule, base_id, _compiled_pattern(shape.key)))
+            needle = _scan_needle(shape.key, case_insensitive)
+            pattern = _compiled_pattern(shape.key)
+            self._scan.append(
+                _ScanEntry(index=index, rule=rule, base_id=base_id, pattern=pattern, on_name=True, needle=needle)
+            )
             return
         table = self._literal if shape.kind == "literal" else self._suffix
         table.setdefault(shape.key, []).append(_NameEntry(index, base_id, rule.match_file))
@@ -473,15 +556,20 @@ class _RuleIndex:
         return best
 
     def _best_by_scan(self, str_path: str, name: str, is_file: bool, *, best: int, below: dict[int, bool]) -> int:
+        path_haystack = _haystack(str_path, self._case_insensitive)
+        name_haystack = _haystack(name, self._case_insensitive)
         for entry in self._scan:  # highest index first, so the first hit is the answer
             if entry.index <= best:
                 break
             if is_file and not entry.rule.match_file:
                 continue
-            if entry.name_pattern is None:
-                hit = _globmatch(str_path, entry.rule.pattern_glob)
+            haystack = name_haystack if entry.on_name else path_haystack
+            if entry.needle and haystack is not None and entry.needle not in haystack:
+                continue
+            if not entry.on_name:
+                hit = entry.pattern.match(str_path) is not None
             else:
-                hit = entry.name_pattern.match(name) is not None and self._is_below(str_path, entry.base_id, below)
+                hit = entry.pattern.match(name) is not None and self._is_below(str_path, entry.base_id, below)
             if hit:
                 return entry.index
         return best
