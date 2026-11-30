@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-11-30
+
 ### Added
 
 - `IgnoreParser.match`, `IgnoreParser.match_with_rule` and `IncludeParser.match` take an optional
