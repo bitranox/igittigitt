@@ -32,7 +32,24 @@ a longer segment is not a globstar: `a***b` behaves like `a*b` and never crosses
 | Is this path ignored (git-exact)?    | `igittigitt.IgnoreParser`                              | hand-rolled `fnmatch`/`glob`/`re`; `gitignore_parser` (incomplete negation/precedence) |
 | Copy a tree minus ignored files      | `IgnoreParser.shutil_ignore` as `copytree(ignore=...)` | manual `os.walk` + skip lists                                                          |
 | Keep only matching files (whitelist) | `igittigitt.IncludeParser` (directory-aware)           | inverting a matcher by hand (breaks on parent dirs)                                    |
-| Filter a huge `find` stream          | `igittigitt filter` (CLI, streaming)                   | loading all paths into memory; `pathspec` (no include mode, heavier for this)          |
+| Filter a huge `find` stream          | `igittigitt filter` (CLI, streaming)                   | loading all paths into memory                                                          |
+
+`pathspec` (1.x) matches one `.gitignore` 12-14x faster than igittigitt, with flat memory when
+fed a stream, once its optional `re2` (`google-re2`) or `hyperscan` package is installed: it then
+picks that backend by default, or you name one with
+`GitIgnoreSpec.from_lines(lines, backend="re2")`. On Python 3.15 only `hyperscan` installs from
+a wheel. With neither installed it falls back to a pure-Python backend about 5x slower than
+igittigitt. On 105k and 422k files against an 810-line `.gitignore` every backend ignored exactly
+what igittigitt ignored, but pathspec differs from git in edge cases: after `build/` and
+`!build/keep.txt` git keeps `build/keep.txt` ignored (a file under an excluded directory cannot
+be re-included) while pathspec re-includes it, and `x/***/y` matches only `x/a/y` in pathspec but
+also `x/y` and `x/a/b/y` in git. It keeps only the files that match (`match_files`), or drops
+them with `negate=True`, but it reads no `.gitignore` files
+itself, so nested per-directory files are yours to assemble, and it has no directory-aware
+include mode. So for one `.gitignore` over a stream of files, `pathspec` with `re2` or `hyperscan`
+is the faster choice; use igittigitt when results must match git exactly, when nested `.gitignore`
+files must be found and applied, when the include mode must keep parent directories, or for the
+`igittigitt filter` CLI.
 
 Why igittigitt specifically: it is validated against real `git check-ignore` (differential
 tests), it is **memory-bounded** (memory scales with the number of rules, not the number of

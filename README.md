@@ -45,6 +45,70 @@ whether a path is ignored, or use it directly as the `ignore=` callback of
 - **Typed library, pure Python.** Ships `py.typed`, no runtime dependency on the `git`
   binary.
 
+## Comparison
+
+How igittigitt compares with the two other Python libraries for `.gitignore` matching,
+[`pathspec`](https://pypi.org/project/pathspec/) and
+[`gitignore_parser`](https://pypi.org/project/gitignore-parser/). Measured in November 2026 with
+igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13.
+
+### Speed and memory
+
+One root `.gitignore` of 810 lines (GitHub's Python, Node and VisualStudio templates), a stream of
+file paths as `find -type f` prints them, Python 3.13 on Linux, pinned to one CPU core. Each
+figure is the median of three interleaved runs; gitignore_parser ran once, on the smaller set
+only.
+
+| Library                              | 105k files | 422k files | Peak memory | Compared with igittigitt |
+|--------------------------------------|------------|------------|-------------|--------------------------|
+| igittigitt (`IgnoreParser.match`)    | 1.35 s     | 5.17 s     | 29-31 MB    | -                        |
+| pathspec, pure-Python backend        | 6.15 s     | 25.34 s    | 16 MB       | 4.6-4.9x slower          |
+| pathspec with `google-re2` installed | 0.10 s     | 0.37 s     | 19 MB       | 13-14x faster            |
+| pathspec with `hyperscan` installed  | 0.11 s     | 0.44 s     | 27 MB       | 12x faster               |
+| gitignore_parser                     | 249 s      | not run    | 13 MB       | about 185x slower        |
+
+All four pathspec and igittigitt runs ignored exactly the same files (90,386 of 105,416, and
+361,919 of 421,961). gitignore_parser left 20,000 files inside a `.venv` directory unignored.
+Peak memory did not grow from 105k to 422k files for igittigitt or pathspec, since the paths are
+streamed rather than loaded into a list.
+
+pathspec uses `re2` or `hyperscan` automatically once one of them is installed, and falls back to
+its pure-Python backend otherwise. As of November 2026, `google-re2` publishes wheels for CPython
+3.10 to 3.14 (none for 3.15), and `hyperscan` for CPython 3.10 to 3.15, both on Linux, macOS and
+Windows. On a Python without a wheel, pip tries to build from source, which needs a C++ compiler
+and the native library; for `google-re2` on Python 3.15 that build failed.
+
+### Git compatibility
+
+Checked against `git check-ignore` on seven cases chosen to probe known differences (excluded
+parent directories, `***`, a plain directory name). igittigitt matched git in all seven; the
+cases where another library differs:
+
+| Rules                           | Path                           | git     | pathspec    | gitignore_parser |
+|---------------------------------|--------------------------------|---------|-------------|------------------|
+| `.venv`                         | `.venv/Lib/site-packages/m.py` | ignored | ignored     | not ignored      |
+| `x/***/y`                       | `x/y`, `x/a/b/y`               | ignored | not ignored | ignored          |
+| `build/` then `!build/keep.txt` | `build/keep.txt`               | ignored | not ignored | not ignored      |
+| `/a/` then `!/a/b/`             | `a/b/c.txt`                    | ignored | not ignored | ignored          |
+
+The last two are git's rule that a file cannot be re-included when a parent directory is
+excluded.
+
+### Features
+
+|                                               | igittigitt                     | pathspec                                                                                                                    | gitignore_parser        |
+|-----------------------------------------------|--------------------------------|-----------------------------------------------------------------------------------------------------------------------------|-------------------------|
+| Reads nested per-directory `.gitignore` files | yes (`parse_rule_files`)       | **no**: it reads no files, so you find every `.gitignore`, rebase its patterns onto its directory and combine them yourself | no: one file per parser |
+| Directory-aware include / whitelist mode      | yes (`IncludeParser`)          | no: `match_files` keeps the matches (`negate=True` drops them), but parent directories are not kept                         | no                      |
+| `shutil.copytree` filter                      | yes                            | no                                                                                                                          | no                      |
+| Command-line tool                             | yes                            | no                                                                                                                          | no                      |
+| Matches without touching the disk             | no: it checks each path's type | yes                                                                                                                         | yes                     |
+
+**Which one to use.** For one `.gitignore` applied to a list of file paths where speed matters
+most, `pathspec` with `google-re2` or `hyperscan` installed is the fastest. For a real repository
+tree with nested `.gitignore` files, results that must match git, a whitelist that keeps parent
+directories, a `copytree` filter or a shell pipeline, use igittigitt.
+
 ---
 
 ## Install

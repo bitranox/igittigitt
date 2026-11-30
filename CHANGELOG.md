@@ -8,6 +8,22 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.6.2] - 2026-11-30
+
+### Changed
+
+- The `python-gitignore` skill no longer tells readers to avoid `pathspec` as "heavier" for
+  filtering a `find` stream. It now says what was measured: `pathspec` 1.x with its `re2` or
+  `hyperscan` backend matches one `.gitignore` 12-14x faster than igittigitt with the same
+  results (the backend it picks by default once installed), falls back to a pure-Python backend
+  about 5x slower than igittigitt without one, reads no `.gitignore` files itself, and has no
+  directory-aware include mode. It also names the edge cases where pathspec differs from git
+  (re-including a file under an excluded directory, `x/***/y`).
+- README: a new "Comparison" section measures igittigitt against `pathspec` (pure-Python, `re2`
+  and `hyperscan` backends) and `gitignore_parser` for speed, memory and agreement with git, says
+  which Python versions the `re2` and `hyperscan` wheels cover, and lists features, including that
+  `pathspec` reads no nested `.gitignore` files: you assemble them yourself.
+
 ## [2.6.1] - 2026-11-30
 
 ### Changed
