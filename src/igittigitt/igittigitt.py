@@ -481,7 +481,9 @@ class IgnoreParser(_BaseParser):
         return self
 
     def _path_is_ignored_for_discovery(self, rule_file: pathlib.Path) -> bool:
-        return self.match(rule_file)
+        # git skips a rule file only when its directory is excluded; a pattern
+        # matching the rule file itself (``*``, ``sub/*``) does not stop git reading it
+        return self._ancestor_pruning_rule(rule_file.parent) is not None
 
     # match{{{
     def match(self, file_path: PathLikeOrString) -> bool:
