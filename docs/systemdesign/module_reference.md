@@ -28,8 +28,22 @@ Rules are kept in a single ordered list (per directory by depth, then by line). 
 evaluated by walking it top-down: if an ancestor directory is excluded (and not
 re-included at its own level) the path is ignored and cannot be re-included; otherwise the
 path's own last-matching rule decides. Directory exclusion therefore cascades to the whole
-subtree without storing per-file state, keeping memory `O(rules)` and per-path work
-`O(depth x rules)`.
+subtree without storing per-file state, keeping memory `O(rules)`.
+
+"Last matching rule" is answered by `_RuleIndex`, not by testing every rule. As in git's
+`dir.c`, a rule whose glob is `<base>/**/<one segment>` (a pattern without a slash) is
+decided by the path's last segment: a literal segment through a dictionary, a `*suffix`
+through a dictionary of suffixes, any other one-segment glob by a regex on the segment;
+a base check confirms the path lies below the rule's directory. Every other rule is matched
+on the full path. The highest matching rule position wins, which is what a reverse scan over
+the list returned. Where the globs ignore case (Windows) a name that is not ASCII is matched
+by the full scan, since `str.lower` does not fold like the regex engine. The index grows
+with appended rules and is rebuilt when `rules` changed any other way.
+
+`parse_rule_files` walks the tree in sorted order, reads each rule file when the walk meets
+it, and does not enter a directory the rules read so far exclude; then it puts the rules into
+git's order (shallow files first, then by path). `tests/test_rule_index.py` compares the
+index with a reverse scan on random rule sets and checks which directories discovery lists.
 
 Compatibility is verified against real `git check-ignore` in `tests/test_git_compat.py`.
 

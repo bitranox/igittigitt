@@ -31,9 +31,13 @@ whether a path is ignored, or use it directly as the `ignore=` callback of
 - **Include / whitelist mode.** [`IncludeParser`](#whitelist--include-mode) inverts the
   logic: patterns describe what to **keep**. It is directory-aware (rsync-like), so it
   works correctly as a `copytree` filter even for deeply nested includes.
-- **Memory-safe for millions of files.** Both modes stream per directory and decide each
-  path in `O(depth x rules)`. Memory scales with the number of *rules*, never with the
-  number of files or directories - so it stays flat on trees with millions of entries.
+- **Memory-safe for millions of files.** Both modes stream per directory. Memory scales
+  with the number of *rules*, never with the number of files or directories - so it stays
+  flat on trees with millions of entries.
+- **Fast with large `.gitignore` templates.** Like git, a pattern without a slash (`*.pyc`,
+  `node_modules`, `__pycache__`) is decided by the path's last segment alone, through a
+  dictionary lookup, so most rules are never run as a regular expression. Rule-file
+  discovery does not walk into directories the rules exclude.
 - **Scriptable CLI with piping.** `igittigitt check` mirrors `git check-ignore`, and
   `igittigitt filter` is a Unix filter that reads paths from stdin and prints the
   survivors - newline- or NUL-separated (`-z`), streamed, with clean SIGPIPE handling, so

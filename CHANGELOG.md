@@ -8,6 +8,33 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Changed
+
+- Matching is several times faster with large `.gitignore` files. Like git, a pattern without a
+  slash (`*.pyc`, `node_modules`) is now decided by the path's last segment through a dictionary
+  lookup, instead of running every rule as a regular expression on every path. Results are
+  unchanged.
+- `parse_rule_files` no longer walks into directories the rules exclude (`node_modules`,
+  `.venv`, build output) while it looks for `.gitignore` files, as git does not. The rules read
+  and their order are unchanged.
+- `shutil_ignore` and `shutil_include` take each name's file type from one listing of the
+  directory instead of a separate system call per name.
+
+Measured on a 112,593-entry project tree (`node_modules`, `.venv`, build output, nested
+`.gitignore` files) with GitHub's Python, Node and VisualStudio templates (417 rules), median of
+three interleaved runs against 2.5.2:
+
+| Workload                                | Linux (tmpfs)             | Windows (NTFS, VM)      |
+|-----------------------------------------|---------------------------|-------------------------|
+| `copytree` with `shutil_ignore`, total  | 7.5 s -> 0.84 s (8.9x)    | 40.3 s -> 7.1 s (5.7x)  |
+| walk calling `match()` per entry, total | 7.7 s -> 0.84 s (9.2x)    | 39.6 s -> 7.2 s (5.5x)  |
+| `parse_rule_files` alone                | 0.13 s -> 0.17 s (slower) | 2.15 s -> 1.49 s (1.4x) |
+
+On a fast local filesystem the discovery walk is slightly slower: deciding whether to enter each
+directory costs more there than the listings it skips. Memory stays flat: peak growth for 100,000
+and 400,000 paths through `match()` is the same 4.3 MB, and the index adds about 0.1 to 0.2 MB
+for 417 rules.
+
 ## [2.5.2] - 2026-11-30
 
 ### Fixed
