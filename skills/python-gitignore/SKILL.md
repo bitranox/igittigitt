@@ -113,16 +113,38 @@ Key methods on `IgnoreParser`:
   find and parse ignore files.
 - `parse_rule_file(rule_file, base_dir=None)` - parse one file.
 - `add_rule(pattern, base_path)` - add a single rule string.
-- `match(path) -> bool` - True if the path is ignored.
-- `match_with_rule(path) -> (bool, rule|None)` - also returns the deciding rule, a negation
-  included; it carries `pattern_original`, `is_negation_rule`, `source_file` and
-  `source_line_number` (both `None` for an `add_rule` rule).
+- `match(path, *, is_dir=None) -> bool` - True if the path is ignored.
+- `match_with_rule(path, *, is_dir=None) -> (bool, rule|None)` - also returns the deciding
+  rule, a negation included; it carries `pattern_original`, `is_negation_rule`, `source_file`
+  and `source_line_number` (both `None` for an `add_rule` rule).
 - `shutil_ignore(base_dir, names) -> set[str]` - drop-in `ignore=` callback for `copytree`.
 - `load_default_patterns(base_dir)` - add git's user-level ignore file on its own.
 - `IgnoreParser(dir_cache_max=8192)` - per-parser directory-decision cache size (`0` disables).
 
 `igittigitt.conf_igittigitt.add_default_patterns = False` changes the default that
 `parse_rule_files` uses when its caller does not pass `add_default_patterns`.
+
+**File or directory (`is_dir`).** A rule ending in `/` (`build/`) matches directories
+only, so `match` needs the path's type. Left out (`is_dir=None`), it decides as git does: a
+directory when the path is a STRING ending in `/`, or a real directory on disk (`lstat`); anything
+else is a file - a path that does not exist, and a symlink to a directory. Pass `is_dir=` when
+you already know the type (a `find -type f` stream, `os.scandir` entries): no system call is
+made, which matters on Windows, where the stat is slow. A given `is_dir` wins over a trailing
+`/` and over what is on disk.
+
+```python
+import os
+
+parser.match("/path/to/project/build/")  # directory: the string keeps the slash
+parser.match("/path/to/project/build", is_dir=True)  # the same, said explicitly
+parser.match("/path/to/project/build/out.o", is_dir=False)  # a file, no stat
+for entry in os.scandir("/path/to/project"):
+    parser.match(entry.path, is_dir=entry.is_dir(follow_symlinks=False))
+```
+
+`pathlib.Path("build/")` drops the trailing slash, so a `Path` to a directory that is not on
+disk counts as a file: pass `is_dir=True`. Pass `follow_symlinks=False` from a `DirEntry` to keep
+git's rule that a symlink to a directory is a file.
 
 ### Spaces, backslashes and comments in a rule line
 
@@ -186,7 +208,10 @@ shutil.copytree("src_tree", "dst_tree", ignore=inc.shutil_include)
 inc.match("src_tree/pkg/deep.py")  # True -> kept
 ```
 
-`IncludeParser` also has `parse_rule_file` / `parse_rule_files` and the `dir_cache_max` argument.
+`IncludeParser` also has `parse_rule_file` / `parse_rule_files` and the `dir_cache_max` argument,
+and its `match(path, *, is_dir=None)` takes `is_dir` too: a directory is kept when anything below
+it could be, so a directory that is not on disk needs `is_dir=True` (or a trailing `/`) to be
+kept. Unlike ignore mode it follows a symlink to a directory, as `copytree` does.
 
 ## CLI usage
 
@@ -239,6 +264,8 @@ Shared `check`/`filter` options: `-C/--base-dir`, `-f/--gitignore FILE` (repeata
 
 - `--default-patterns` is OFF on the CLI (the library loads git's user ignore file by default, and
   so does `git check-ignore`): pass it when `check` must agree with git on this machine.
+- A path argument or stdin line ending in `/` is taken as a directory, as in git; any other path
+  is checked on disk, and one that does not exist is a file.
 - `filter --include` uses only the `-r`/`-f` rules and never scans `.gitignore` files: with neither
   it prints nothing. `--scan` and `--default-patterns` apply to ignore mode only.
 

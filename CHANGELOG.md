@@ -8,6 +8,17 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.7.1] - 2026-11-30
+
+### Changed
+
+- The `python-gitignore` skill documents the `is_dir=` keyword that 2.7.0 added to
+  `IgnoreParser.match`, `match_with_rule` and `IncludeParser.match`, and how a path's type is
+  decided without it, as in git: a string ending in `/` or a directory on disk is a directory,
+  while a missing path and a symlink to a directory are files. A given `is_dir` wins. It shows
+  passing the type from `os.scandir` with `follow_symlinks=False`, warns that `pathlib.Path`
+  drops a trailing slash, and notes that the CLI takes a trailing `/` on a path as a directory.
+
 ## [2.7.0] - 2026-11-30
 
 ### Added
