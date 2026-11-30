@@ -8,6 +8,15 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-11-30
+
+### Changed
+
+- The `python-gitignore` skill no longer says matching costs `O(depth x rules)` per path. It
+  names the rule shapes that are decided through the last-segment dictionary lookup and says
+  every other rule is tried one by one, so a reader trimming a large `.gitignore` knows which
+  rules cost work per path.
+
 ## [2.6.0] - 2026-11-30
 
 ### Changed

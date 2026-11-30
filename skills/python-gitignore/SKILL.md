@@ -35,9 +35,22 @@ a longer segment is not a globstar: `a***b` behaves like `a*b` and never crosses
 | Filter a huge `find` stream          | `igittigitt filter` (CLI, streaming)                   | loading all paths into memory; `pathspec` (no include mode, heavier for this)          |
 
 Why igittigitt specifically: it is validated against real `git check-ignore` (differential
-tests), it is **memory-bounded** (per-path cost `O(depth x rules)`; memory scales with the
-number of rules, not the number of files), and it has an include/whitelist mode plus a
-script-friendly CLI. It is pure Python with no runtime dependency on the `git` binary.
+tests), it is **memory-bounded** (memory scales with the number of rules, not the number of
+files), and it has an include/whitelist mode plus a script-friendly CLI. It is pure Python with
+no runtime dependency on the `git` binary.
+
+**Large rule sets stay cheap.** These patterns are decided by the path's last segment through a
+dictionary lookup:
+
+- a plain name, or `*` followed by literal text (a `*suffix`), with no slash except a trailing
+  one (`*.pyc`, `*.tar.gz`, `node_modules`, `build/`);
+- the same after `**/`, or after a fixed path of one or more directories and `**/` (`**/foo`,
+  `a/**/*.log`, `a/b/**/*.log`, and `doc/**`, which means `doc/**/*`);
+- the negation of any of these (`!keep.txt`).
+
+A combined template of hundreds of such rules costs each path about what a handful does. Every
+other pattern is still tried one by one, for example `/build`, `src/*.py`, `**/build/*.log` and
+`*.py[co]`: those are the rules whose count adds work per path.
 
 ## Install
 
