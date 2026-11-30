@@ -131,7 +131,9 @@ _PROPERTY_NAMES = [
 def test_a_path_the_regex_matches_holds_the_required_literal(case_insensitive: bool) -> None:
     """The scan skips a rule's regex when the path lacks its literal; that may never skip a real match."""
     # the base holds no letter a needle can be: under "/base/" a needle "s" is always found
-    flags = _WCMATCH_FLAGS | (wcmatch.glob.IGNORECASE if case_insensitive else 0)
+    # name the case mode in both arms: wcmatch ignores case by default on Windows, so a bare
+    # "no IGNORECASE" there still builds a case-insensitive regex
+    flags = _WCMATCH_FLAGS | (wcmatch.glob.IGNORECASE if case_insensitive else wcmatch.glob.CASE)
     rnd = random.Random(1130)
     matched = 0
     for _ in range(6000):
