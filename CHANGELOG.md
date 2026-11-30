@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-11-30
+
 ### Fixed
 
 - `parse_rule_files` reads a nested `.gitignore` whose own name is matched by a parent rule, as
