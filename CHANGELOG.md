@@ -8,6 +8,18 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Changed
+
+- Matching is several times faster with large `.gitignore` files. Like git, a pattern without a
+  slash (`*.pyc`, `node_modules`) is now decided by the path's last segment through a dictionary
+  lookup, instead of running every rule as a regular expression on every path. Results are
+  unchanged.
+- `parse_rule_files` no longer walks into directories the rules exclude (`node_modules`,
+  `.venv`, build output) while it looks for `.gitignore` files, as git does not. The rules read
+  and their order are unchanged.
+- `shutil_ignore` and `shutil_include` take each name's file type from one listing of the
+  directory instead of a separate system call per name.
+
 ## [2.5.2] - 2026-11-30
 
 ### Fixed

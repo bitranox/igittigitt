@@ -90,6 +90,43 @@ class _UserIgnoreDirs(BaseModel):
         return self.userprofile
 
 
+class _DirectoryListing:
+    """The file types of one directory's entries, from one listing instead of a stat per name.
+
+    ``shutil.copytree`` hands its ignore callback the names of one directory. Asking each name's
+    type with ``Path.is_file()`` costs a system call per entry, which is slow on Windows; the
+    directory listing already carries the type (``FindNextFile`` there, ``d_type`` on most POSIX
+    filesystems). Both follow symlinks. A name the listing did not show, or whose type it cannot
+    give, is asked with ``pathlib`` as before, so the answers do not change.
+    """
+
+    def __init__(self, directory: pathlib.Path) -> None:
+        self._directory = directory
+        try:
+            with os.scandir(directory) as entries:
+                self._entries = {entry.name: entry for entry in entries}
+        except OSError:
+            self._entries = {}
+
+    def is_file(self, name: str) -> bool:
+        entry = self._entries.get(name)
+        if entry is not None:
+            try:
+                return entry.is_file()
+            except OSError:
+                pass
+        return (self._directory / name).is_file()
+
+    def is_dir(self, name: str) -> bool:
+        entry = self._entries.get(name)
+        if entry is not None:
+            try:
+                return entry.is_dir()
+            except OSError:
+                pass
+        return (self._directory / name).is_dir()
+
+
 def _is_directory(path: pathlib.Path) -> bool:
     """Whether *path* is a directory; one that cannot be examined is not, as for git's stat check.
 
@@ -99,23 +136,6 @@ def _is_directory(path: pathlib.Path) -> bool:
         return path.is_dir()
     except OSError:
         return False
-
-
-def _find_rule_files(path_base_dir: pathlib.Path, filename: str) -> list[pathlib.Path]:
-    """
-    Every *filename* below *path_base_dir*, hidden directories included.
-
-    Like git, this does not look inside ``.git`` and does not follow symlinks
-    to directories. ``glob`` does not fit: its ``**`` skips hidden directories
-    such as ``.config``, and it reads glob characters in *path_base_dir* as a
-    pattern.
-    """
-    rule_files: list[pathlib.Path] = []
-    for dirpath, dirnames, filenames in os.walk(path_base_dir):
-        dirnames[:] = [dirname for dirname in dirnames if dirname != ".git"]
-        if filename in filenames:
-            rule_files.append(pathlib.Path(dirpath) / filename)
-    return rule_files
 
 
 @functools.lru_cache(maxsize=4096)
@@ -226,6 +246,204 @@ class IgnoreRule:
         return int_hash
 
 
+#: Characters that make a glob segment more than a literal name.
+_GLOB_CHARS = frozenset("*?[\\")
+#: A rule glob that is "<base>/**/<one segment>": git's pattern without a slash.
+_GLOBSTAR_TAIL = re.compile(r"^(?P<base>.*?)/\*\*/(?P<tail>[^/]*)$", re.S)
+_ESCAPED_CHAR = re.compile(r"\\(.)", re.S)
+#: wcmatch writes its flags inline at the start, e.g. ``^(?si:...)`` on Windows.
+_LEADING_FLAGS = re.compile(r"\^?\(\?([a-zA-Z]+)[:)]")
+
+
+def _is_case_insensitive(pattern: "re.Pattern[str]") -> bool:
+    """Whether *pattern* ignores case.
+
+    wcmatch ignores case on Windows by writing the flag inline (``^(?si:...)``),
+    which ``pattern.flags`` does not report, so the pattern text is read too.
+
+    >>> _is_case_insensitive(re.compile(r"^(?si:abc)$")), _is_case_insensitive(re.compile(r"^(?s:abc)$"))
+    (True, False)
+    """
+    if pattern.flags & re.IGNORECASE:
+        return True
+    leading = _LEADING_FLAGS.match(pattern.pattern)
+    return bool(leading and "i" in leading.group(1))
+
+
+@dataclass(frozen=True, slots=True)
+class _NameEntry:
+    """A rule that git decides by the path's last segment alone, below one base directory."""
+
+    index: int
+    base_id: int
+    match_file: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _ScanEntry:
+    """A rule matched by regex: on the last segment (``name_pattern``) or, without one, on the full path."""
+
+    index: int
+    rule: IgnoreRule
+    base_id: int
+    name_pattern: "re.Pattern[str] | None"
+
+
+class _RuleIndex:
+    """
+    Answers "which is the LAST rule matching this path" without testing every rule.
+
+    git (dir.c) never runs a full-path wildmatch for a pattern without a slash: it
+    compares the path's last segment, by plain string compare for a literal and by
+    ``endswith`` for ``*suffix``. A ``.gitignore`` is mostly such patterns, so they
+    are looked up in dicts here; other one-segment globs are matched on the last
+    segment only, and everything else on the full path as before. The highest
+    matching rule index wins, which is exactly what the reverse scan over all rules
+    returned. Memory is bounded by the number of rules, never by the paths asked.
+
+    A path whose last segment is not ASCII, under a rule that ignores case (Windows),
+    falls back to the full scan: the regex engine's case folding (``K`` and the
+    Kelvin sign, say) is not ``str.lower``.
+    """
+
+    def __init__(self, rules: "list[IgnoreRule]") -> None:
+        self._rules = rules
+        self._indexed = 0
+        self._base_patterns: list[re.Pattern[str]] = []
+        self._base_ids: dict[tuple[str, bool], int] = {}
+        self._literal: dict[str, list[_NameEntry]] = {}
+        self._suffix: dict[str, list[_NameEntry]] = {}
+        self._scan: list[_ScanEntry] = []
+        self._case_insensitive = False
+        self._max_suffix = 0
+        self._last_indexed: IgnoreRule | None = None
+        self._extend()
+
+    def follows(self, rules: "list[IgnoreRule]") -> bool:
+        """Catch up with *rules* when they only grew at the end; False when the index must be rebuilt.
+
+        The parsers only ever append rules, and discovery appends one rule file at a time while
+        it still asks questions, so appending keeps the index instead of rebuilding it per file.
+        Any other change (another list, fewer rules, a different rule where the indexed part
+        ended) needs a new index.
+        """
+        indexed = self._indexed
+        if rules is not self._rules or len(rules) < indexed:
+            return False
+        if indexed and rules[indexed - 1] is not self._last_indexed:
+            return False
+        if len(rules) > indexed:
+            self._extend()
+        return True
+
+    def _extend(self) -> None:
+        start = self._indexed
+        new_scan_start = len(self._scan)
+        for index in range(start, len(self._rules)):
+            self._add(index, self._rules[index])
+        added = self._scan[new_scan_start:]
+        added.reverse()  # appended in rising index order; the scan list runs highest first
+        self._scan[new_scan_start:] = []
+        self._scan[:0] = added
+        self._indexed = len(self._rules)
+        self._last_indexed = self._rules[-1] if self._rules else None
+        self._max_suffix = max((len(suffix) for suffix in self._suffix), default=0)
+
+    def _add(self, index: int, rule: IgnoreRule) -> None:
+        case_insensitive = _is_case_insensitive(_compiled_pattern(rule.pattern_glob))
+        self._case_insensitive |= case_insensitive
+        split = _GLOBSTAR_TAIL.match(rule.pattern_glob)
+        base = _ESCAPED_CHAR.sub(r"\1", split["base"]) if split else ""
+        tail = split["tail"] if split else ""
+        literal_base = split is not None and not (_GLOB_CHARS & set(_ESCAPED_CHAR.sub("", split["base"])))
+        if not literal_base or not tail or not base or base.endswith("/"):
+            self._scan.append(_ScanEntry(index, rule, -1, None))
+            return
+        entry = _NameEntry(index, self._base_id(base, case_insensitive), rule.match_file)
+        if self._add_by_name(entry, tail, case_insensitive):
+            return
+        self._scan.append(_ScanEntry(index, rule, entry.base_id, _compiled_pattern(tail)))
+
+    def _base_id(self, base: str, case_insensitive: bool) -> int:
+        key = (base, case_insensitive)
+        if key not in self._base_ids:
+            self._base_ids[key] = len(self._base_patterns)
+            flags = re.IGNORECASE if case_insensitive else 0
+            self._base_patterns.append(re.compile(re.escape(base) + "/", flags))
+        return self._base_ids[key]
+
+    def _add_by_name(self, entry: _NameEntry, tail: str, case_insensitive: bool) -> bool:
+        """File *entry* under a literal name or a ``*suffix``; False when *tail* is neither."""
+        if case_insensitive and not tail.isascii():
+            return False
+        if not _GLOB_CHARS & set(tail):
+            table, key = self._literal, tail
+        elif tail[0] == "*" and not _GLOB_CHARS & set(tail[1:]):
+            table, key = self._suffix, tail[1:]
+        else:
+            return False
+        table.setdefault(key.lower() if case_insensitive else key, []).append(entry)
+        return True
+
+    def highest_match(self, str_path: str, is_file: bool) -> int:
+        """Index of the last rule matching *str_path*, or -1; dir-only rules skip files."""
+        name = str_path[str_path.rfind("/") + 1 :]
+        if self._case_insensitive and not name.isascii():
+            return self._scan_all(str_path, is_file)
+        key = name.lower() if self._case_insensitive else name
+        below: dict[int, bool] = {}
+        best = self._best_by_name(self._literal.get(key, ()), str_path, is_file, best=-1, below=below)
+        for start in range(max(0, len(key) - self._max_suffix), len(key) + 1) if self._suffix else ():
+            entries = self._suffix.get(key[start:], ())
+            best = self._best_by_name(entries, str_path, is_file, best=best, below=below)
+        return self._best_by_scan(str_path, name, is_file, best=best, below=below)
+
+    def _is_below(self, str_path: str, base_id: int, below: dict[int, bool]) -> bool:
+        known = below.get(base_id)
+        if known is None:
+            known = below[base_id] = self._base_patterns[base_id].match(str_path) is not None
+        return known
+
+    def _best_by_name(
+        self,
+        entries: "list[_NameEntry] | tuple[()]",
+        str_path: str,
+        is_file: bool,
+        *,
+        best: int,
+        below: dict[int, bool],
+    ) -> int:
+        for entry in entries:
+            if (
+                entry.index > best
+                and (entry.match_file or not is_file)
+                and self._is_below(str_path, entry.base_id, below)
+            ):
+                best = entry.index
+        return best
+
+    def _best_by_scan(self, str_path: str, name: str, is_file: bool, *, best: int, below: dict[int, bool]) -> int:
+        for entry in self._scan:  # highest index first, so the first hit is the answer
+            if entry.index <= best:
+                break
+            if is_file and not entry.rule.match_file:
+                continue
+            if entry.name_pattern is None:
+                hit = _globmatch(str_path, entry.rule.pattern_glob)
+            else:
+                hit = entry.name_pattern.match(name) is not None and self._is_below(str_path, entry.base_id, below)
+            if hit:
+                return entry.index
+        return best
+
+    def _scan_all(self, str_path: str, is_file: bool) -> int:
+        for index in range(len(self._rules) - 1, -1, -1):
+            rule = self._rules[index]
+            if (rule.match_file or not is_file) and _globmatch(str_path, rule.pattern_glob):
+                return index
+        return -1
+
+
 class _BaseParser:
     """
     Shared rule storage and parsing for the ignore and include parsers.
@@ -249,10 +467,20 @@ class _BaseParser:
         # bounded LRU of directory -> pruning rule (or None). Lets the ancestor
         # walk reuse decisions for sibling paths that share a parent directory.
         self._dir_cache: OrderedDict[str, IgnoreRule | None] = OrderedDict()
+        # lookup structure over ``rules``; built on the first match, extended when rules are
+        # appended, rebuilt when ``rules`` changed any other way (see _RuleIndex.follows)
+        self._rule_index: _RuleIndex | None = None
 
     def _invalidate_caches(self) -> None:
         """Drop cached decisions after the rule set changes."""
         self._dir_cache.clear()
+
+    def _highest_rule_index(self, str_path: str, is_file: bool) -> int:
+        """Position in ``rules`` of the last rule matching *str_path*, or -1."""
+        rule_index = self._rule_index
+        if rule_index is None or not rule_index.follows(self.rules):
+            rule_index = self._rule_index = _RuleIndex(self.rules)
+        return rule_index.highest_match(str_path, is_file)
 
     def __enter__(self) -> "_BaseParser":
         return self
@@ -326,18 +554,53 @@ class _BaseParser:
         if add_default_patterns:
             self._add_default_patterns(path_base_dir=path_base_dir)
 
-        rule_files = _find_rule_files(path_base_dir, filename.strip())
-        # shallow first so deeper .gitignore rules are appended last (win),
-        # tie-break by path for deterministic ordering.
-        rule_files.sort(key=lambda p: (len(p.parts), str(p)))
+        self._discover_rule_files(path_base_dir, filename.strip())
 
-        for rule_file in rule_files:
-            if not self._path_is_ignored_for_discovery(rule_file):
+    def _discover_rule_files(self, path_base_dir: pathlib.Path, filename: str) -> None:
+        """
+        Read every *filename* below *path_base_dir*, hidden directories included, in git's order.
+
+        Like git, this does not look inside ``.git``, does not follow symlinks to directories, and
+        does not descend into a directory the rules read so far exclude (see
+        :meth:`_skips_directory`), so a large ignored tree such as ``node_modules`` is never
+        listed. ``glob`` does not fit: its ``**`` skips hidden directories such as ``.config``,
+        and it reads glob characters in *path_base_dir* as a pattern.
+
+        The walk reads a rule file when it meets it, because the rules of a directory decide
+        which of its subdirectories are walked. Afterwards the rules are put into git's order:
+        shallow files first, so deeper rules come last and win; files of equal depth by path.
+        Only the rules of a directory's ancestors can match it, and those are read before the
+        directory in either order, so reading in walk order decides nothing differently.
+        """
+        if self._skips_directory(path_base_dir):
+            return  # rules already held exclude the base directory itself
+        first_new_rule = len(self.rules)
+        segments: list[tuple[tuple[int, str], int, int]] = []
+        for dirpath, dirnames, filenames in os.walk(path_base_dir):
+            if filename in filenames:
+                rule_file = pathlib.Path(dirpath) / filename
+                start = len(self.rules)
                 self.parse_rule_file(rule_file)
+                segments.append(((len(rule_file.parts), str(rule_file)), start, len(self.rules)))
+            # sorted, so the walk order (and with it the order rules are read in) is the same on every
+            # filesystem; the reorder below makes the final order independent of it anyway
+            dirnames[:] = sorted(
+                dirname
+                for dirname in dirnames
+                if dirname != ".git" and not self._skips_directory(pathlib.Path(dirpath) / dirname)
+            )
+        segments.sort(key=lambda segment: segment[0])
+        read_rules = self.rules[first_new_rule:]
+        self.rules[first_new_rule:] = [
+            rule for _key, start, end in segments for rule in read_rules[start - first_new_rule : end - first_new_rule]
+        ]
+        # the reorder keeps the length, so the index would take the moved rules for the old ones
+        self._rule_index = None
+        self._invalidate_caches()
 
-    def _path_is_ignored_for_discovery(self, rule_file: pathlib.Path) -> bool:
-        """Whether a discovered rule file lives in an already-ignored directory."""
-        # default: never skip (overridden by IgnoreParser to honour ignore state)
+    def _skips_directory(self, directory: pathlib.Path) -> bool:
+        """Whether rule-file discovery leaves *directory* unwalked."""
+        # default: walk everything (overridden by IgnoreParser to honour ignore state)
         return False
 
     def parse_rule_file(self, rule_file: PathLikeOrString, base_dir: PathLikeOrString | None = None) -> None:
@@ -417,19 +680,14 @@ class _BaseParser:
     def _last_matching_rule(self, str_file_path: str, is_file: bool) -> IgnoreRule | None:
         """
         Return the *last* rule (in insertion order) that matches the path, or
-        ``None``. We iterate in reverse and return the first hit, which is the
-        last match - so this is O(#rules) worst case but usually short-circuits.
+        ``None`` (see :class:`_RuleIndex` for how it avoids testing every rule).
 
         is_file:
             the passed path is a file (and not a directory); rules that only
             match directories (``match_file == False``) are skipped for files.
         """
-        for rule in reversed(self.rules):
-            if is_file and not rule.match_file:
-                continue
-            if _globmatch(str_file_path, rule.pattern_glob):
-                return rule
-        return None
+        position = self._highest_rule_index(str_file_path, is_file)
+        return self.rules[position] if position >= 0 else None
 
     def _add_default_patterns(self, path_base_dir: pathlib.Path, is_windows: bool | None = None) -> None:
         """
@@ -480,10 +738,10 @@ class IgnoreParser(_BaseParser):
     def __enter__(self) -> "IgnoreParser":
         return self
 
-    def _path_is_ignored_for_discovery(self, rule_file: pathlib.Path) -> bool:
-        # git skips a rule file only when its directory is excluded; a pattern
-        # matching the rule file itself (``*``, ``sub/*``) does not stop git reading it
-        return self._ancestor_pruning_rule(rule_file.parent) is not None
+    def _skips_directory(self, directory: pathlib.Path) -> bool:
+        # git does not enter an excluded directory, so it reads no rule file inside it; a pattern
+        # matching a rule file itself (``*``, ``sub/*``) does not stop git reading that file
+        return self._ancestor_pruning_rule(directory) is not None
 
     # match{{{
     def match(self, file_path: PathLikeOrString) -> bool:
@@ -584,10 +842,11 @@ class IgnoreParser(_BaseParser):
         # match() would re-normalise every entry, a large share of the per-entry cost when the
         # .gitignore has few rules.
         path_base_dir = self._expand_base_path(base_path=base_dir)
+        listing = _DirectoryListing(path_base_dir)
         ignore_files: set[str] = set()
         for file in file_names:
             full = path_base_dir / file
-            ignored, _rule = self._ignore_decision(full, is_file=full.is_file())
+            ignored, _rule = self._ignore_decision(full, is_file=listing.is_file(file))
             if ignored:
                 ignore_files.add(file)
         return ignore_files
@@ -627,13 +886,8 @@ class IncludeParser(_BaseParser):
 
     def _highest_match(self, str_path: str, is_file: bool) -> tuple[int, IgnoreRule] | None:
         """Highest-insertion-index rule matching *str_path*, or ``None``."""
-        total = len(self.rules)
-        for offset, rule in enumerate(reversed(self.rules)):
-            if is_file and not rule.match_file:
-                continue
-            if _globmatch(str_path, rule.pattern_glob):
-                return total - 1 - offset, rule
-        return None
+        position = self._highest_rule_index(str_path, is_file)
+        return (position, self.rules[position]) if position >= 0 else None
 
     def _ancestor_keep(self, directory: pathlib.Path) -> tuple[int, IgnoreRule] | None:
         """
@@ -744,10 +998,11 @@ class IncludeParser(_BaseParser):
         """
         path_base_dir = self._expand_base_path(base_path=base_dir)
         descend_globs = self._descend_globs()
+        listing = _DirectoryListing(path_base_dir)
         ignore_files: set[str] = set()
         for file in file_names:
             full = path_base_dir / file
-            is_dir = full.is_dir()
+            is_dir = listing.is_dir(file)
             if self._keep_decision(full, is_dir=is_dir):
                 continue
             if is_dir and any(_globmatch(full.as_posix(), descend_glob) for descend_glob in descend_globs):
