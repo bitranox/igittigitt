@@ -132,6 +132,15 @@ def resolve_path(token: str, base_dir: str) -> pathlib.Path:
     return pathlib.Path(base_dir) / candidate
 
 
+def directory_hint(token: str) -> bool | None:
+    """True when *token* ends in a separator, which git reads as a directory; None lets the parser decide.
+
+    The hint has to come from the token as typed: :func:`resolve_path` builds a ``Path``, which
+    drops the trailing separator.
+    """
+    return True if token.endswith(("/", os.sep)) else None
+
+
 def emit(value: str, *, zero: bool, out: TextIO) -> None:
     """Write *value* followed by the configured separator."""
     out.write(value + ("\0" if zero else "\n"))
@@ -159,6 +168,7 @@ def silence_broken_pipe() -> None:
 __all__ = [
     "build_ignore_parser",
     "build_include_parser",
+    "directory_hint",
     "emit",
     "iter_input_paths",
     "resolve_path",

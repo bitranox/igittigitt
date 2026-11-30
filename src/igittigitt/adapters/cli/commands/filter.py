@@ -20,6 +20,7 @@ from ..typed_click import argument, option
 from ._common import (
     build_ignore_parser,
     build_include_parser,
+    directory_hint,
     emit,
     iter_input_paths,
     resolve_path,
@@ -83,8 +84,8 @@ def cli_filter(
     if include_mode:
         include_parser = build_include_parser(base_dir, rule_files, rules, dir_cache_max=perf.dir_cache_max)
 
-        def survives(path: pathlib.Path) -> bool:
-            return include_parser.match(path)
+        def survives(path: pathlib.Path, is_dir: bool | None) -> bool:
+            return include_parser.match(path, is_dir=is_dir)
     else:
         do_scan = scan if scan is not None else not (rule_files or rules)
         ignore_parser = build_ignore_parser(
@@ -96,8 +97,8 @@ def cli_filter(
             dir_cache_max=perf.dir_cache_max,
         )
 
-        def survives(path: pathlib.Path) -> bool:
-            return not ignore_parser.match(path)
+        def survives(path: pathlib.Path, is_dir: bool | None) -> bool:
+            return not ignore_parser.match(path, is_dir=is_dir)
 
     use_stdin = not paths or tuple(paths) == ("-",)
     out = sys.stdout
@@ -109,7 +110,7 @@ def cli_filter(
             chunk_bytes=perf.stdin_chunk_bytes,
             max_token_bytes=perf.max_token_bytes,
         ):
-            if survives(resolve_path(token, base_dir)):
+            if survives(resolve_path(token, base_dir), directory_hint(token)):
                 emit(token, zero=zero, out=out)
         out.flush()
     except BrokenPipeError:

@@ -8,6 +8,23 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Added
+
+- `IgnoreParser.match`, `IgnoreParser.match_with_rule` and `IncludeParser.match` take an optional
+  keyword `is_dir`. A caller that already knows a path's type (a `find -type f` stream,
+  `os.scandir` entries) passes it, and no system call is made for that path.
+
+### Fixed
+
+- Whether a path counts as a directory now follows git: a path ending in `/`, or a directory on
+  disk found by `lstat`. A dir-only rule such as `build/` no longer matches a path that does not
+  exist (git takes a missing path as a file) or a symlink to a directory. A path written with a
+  trailing `/` (`"logs/"`, or `igittigitt check logs/`) counts as a directory whatever is on disk,
+  as in git; before, an existing file written that way still counted as a file. `pathlib.Path`
+  drops a trailing slash, so pass `is_dir=True` for a directory that is not on disk.
+- README: the "Git compatibility" table gains four rows on how a path's type is decided; there
+  `gitignore_parser` treats every path under a dir-only rule as a directory.
+
 ## [2.6.2] - 2026-11-30
 
 ### Changed

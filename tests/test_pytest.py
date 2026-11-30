@@ -72,7 +72,8 @@ def test_simple_rules(parser_simple_git_rules: igittigitt.IgnoreParser, base_pat
     assert parser_simple_git_rules.match(base_path / "main.pyc")
     assert parser_simple_git_rules.match(base_path / "dir/main.pyc")
     assert parser_simple_git_rules.match(base_path / "__pycache__")
-    assert parser_simple_git_rules.match(base_path / ".venv/")
+    # pathlib drops the trailing slash, so a Path to a missing directory needs is_dir=True
+    assert parser_simple_git_rules.match(base_path / ".venv", is_dir=True)
     assert parser_simple_git_rules.match(base_path / ".venv/folder")
     assert parser_simple_git_rules.match(base_path / ".venv/file.txt")
 

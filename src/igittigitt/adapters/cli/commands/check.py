@@ -14,6 +14,7 @@ from ..exit_codes import ExitCode
 from ..typed_click import argument, option
 from ._common import (
     build_ignore_parser,
+    directory_hint,
     emit,
     iter_input_paths,
     resolve_path,
@@ -129,7 +130,7 @@ def cli_check(
             chunk_bytes=perf.stdin_chunk_bytes,
             max_token_bytes=perf.max_token_bytes,
         ):
-            ignored, rule = parser.match_with_rule(resolve_path(token, base_dir))
+            ignored, rule = parser.match_with_rule(resolve_path(token, base_dir), is_dir=directory_hint(token))
             # git -v reports the deciding rule even when it is a negation, and counts that path
             # for the exit status; without -v only an ignored path is reported.
             if verbose and rule is not None:

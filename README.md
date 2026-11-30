@@ -64,19 +64,24 @@ igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13.
 
 ### Git compatibility
 
-Checked against `git check-ignore` on seven cases chosen to probe known differences (excluded
-parent directories, `***`, a plain directory name). igittigitt matched git in all seven. The
-cases where another library differs:
+Checked against `git check-ignore --no-index` on thirteen cases chosen to probe known differences
+(excluded parent directories, `***`, a plain directory name, and whether a path counts as a
+directory: git takes a path as a directory when it ends in `/` or is a directory on disk, never a
+symlink to one). igittigitt matched git in all thirteen. The cases where another library differs:
 
-| Rules                           | Path                           | git     | igittigitt | pathspec    | gitignore_parser |
-|---------------------------------|--------------------------------|---------|------------|-------------|------------------|
-| `.venv`                         | `.venv/Lib/site-packages/m.py` | ignored | ignored    | ignored     | not ignored      |
-| `x/***/y`                       | `x/y`, `x/a/b/y`               | ignored | ignored    | not ignored | ignored          |
-| `build/` then `!build/keep.txt` | `build/keep.txt`               | ignored | ignored    | not ignored | not ignored      |
-| `/a/` then `!/a/b/`             | `a/b/c.txt`                    | ignored | ignored    | not ignored | ignored          |
+| Rules                           | Path                             | git         | igittigitt  | pathspec    | gitignore_parser |
+|---------------------------------|----------------------------------|-------------|-------------|-------------|------------------|
+| `.venv`                         | `.venv/Lib/site-packages/m.py`   | ignored     | ignored     | ignored     | not ignored      |
+| `x/***/y`                       | `x/y`, `x/a/b/y`                 | ignored     | ignored     | not ignored | ignored          |
+| `build/` then `!build/keep.txt` | `build/keep.txt`                 | ignored     | ignored     | not ignored | not ignored      |
+| `/a/` then `!/a/b/`             | `a/b/c.txt`                      | ignored     | ignored     | not ignored | ignored          |
+| `build/`                        | `build`, a directory on disk     | ignored     | ignored     | not ignored | ignored          |
+| `logs/`                         | `logs`, a file on disk           | not ignored | not ignored | not ignored | ignored          |
+| `gone/`                         | `gone`, not on disk              | not ignored | not ignored | not ignored | ignored          |
+| `link/`                         | `link`, a symlink to a directory | not ignored | not ignored | not ignored | ignored          |
 
-The last two are git's rule that a file cannot be re-included when a parent directory is
-excluded.
+The `build/keep.txt` and `a/b/c.txt` rows are git's rule that a file cannot be re-included when
+a parent directory is excluded.
 
 ### Speed and memory
 
@@ -197,6 +202,19 @@ rule.pattern_original  # '*.py[cod]' - the deciding rule, also returned for a ne
 `pattern_original`, `is_negation_rule`, `source_file` and `source_line_number` (both `None` for a
 rule added with `add_rule`).
 
+Rules ending in `/` (`build/`) match directories only, so `match` needs to know whether a path is
+one. It decides as git does: a directory when the path is a string ending in `/` or is a directory
+on disk; anything else is a file, including a path that does not exist and a symlink to a
+directory. A `pathlib.Path` drops a trailing slash, so pass `is_dir=True` for a directory that is
+not on disk. When you already know the type (a `find -type f` stream, `os.scandir` entries), pass
+`is_dir=` and no system call is made:
+
+```python
+parser.match("/opt/project/build/")  # a directory, written with the slash
+parser.match("/opt/project/build", is_dir=True)  # the same, said explicitly
+parser.match("/opt/project/build/out.o", is_dir=False)  # a file, no stat
+```
+
 `parse_rule_files` also loads git's user-level ignore file (`$XDG_CONFIG_HOME/git/ignore`, or
 `~/.config/git/ignore`), as git does: pass `add_default_patterns=False` to skip it, set
 `igittigitt.conf_igittigitt.add_default_patterns = False` to change that default for later calls, or
@@ -310,6 +328,10 @@ find . -type f | igittigitt filter --include -r '*.py'
 
 # paths can also be given as arguments
 igittigitt filter -C /path/to/repo a.log src/main.py
+
+# a path ending in / is taken as a directory, as in git: with rule build/, `build/` is
+# ignored even when no build directory exists, and a missing `build` is not
+igittigitt check -C /path/to/repo build/
 
 # NUL-separated I/O for paths with spaces/newlines
 find . -print0 | igittigitt filter -z | xargs -0 ...

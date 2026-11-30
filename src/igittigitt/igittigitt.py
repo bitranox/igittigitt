@@ -4,6 +4,7 @@ import os
 import pathlib
 import platform
 import re
+import stat
 import sys
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -134,6 +135,29 @@ def _is_directory(path: pathlib.Path) -> bool:
     """
     try:
         return path.is_dir()
+    except OSError:
+        return False
+
+
+def _written_as_directory(path: PathLikeOrString) -> bool:
+    """Whether *path* is written with a trailing separator, which git reads as a directory (``build/``).
+
+    Only a string can carry the separator: ``pathlib`` drops it, so a ``Path`` never answers True.
+    """
+    raw = os.fspath(path)
+    text = os.fsdecode(raw) if isinstance(raw, bytes) else raw
+    return text.endswith(("/", os.sep))
+
+
+def _is_directory_like_git(path: pathlib.Path) -> bool:
+    """Whether *path* is a directory on disk, decided as git decides it: by ``lstat``.
+
+    A symlink to a directory is therefore not a directory, and a missing or unreadable path is a
+    file: a dir-only rule such as ``build/`` matches neither, exactly as in git. Following the
+    link (``Path.is_dir``) or treating "not a file" as a directory would make them match.
+    """
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
     except OSError:
         return False
 
@@ -770,11 +794,14 @@ class IgnoreParser(_BaseParser):
         return self._ancestor_pruning_rule(directory) is not None
 
     # match{{{
-    def match(self, file_path: PathLikeOrString) -> bool:
+    def match(self, file_path: PathLikeOrString, *, is_dir: bool | None = None) -> bool:
         """
         returns True if the path is ignored by the rules - exactly as git would
         decide it, including correct handling of negations and the rule that a
         file cannot be re-included if a parent directory is excluded.
+
+        *is_dir* says whether the path is a directory, when the caller knows; it skips the
+        system call. Left out, it is decided as git does (see :meth:`match_with_rule`).
 
         >>> # Setup
         >>> base_path = pathlib.Path(__file__).resolve().parents[2] / 'tests/example_negation'
@@ -793,18 +820,32 @@ class IgnoreParser(_BaseParser):
 
         """
         # match}}}
-        ignored, _rule = self.match_with_rule(file_path)
+        ignored, _rule = self.match_with_rule(file_path, is_dir=is_dir)
         return ignored
 
-    def match_with_rule(self, file_path: PathLikeOrString) -> "tuple[bool, IgnoreRule | None]":
+    def match_with_rule(
+        self, file_path: PathLikeOrString, *, is_dir: bool | None = None
+    ) -> "tuple[bool, IgnoreRule | None]":
         """
         Like :meth:`match`, but also return the rule that decided the outcome
         (or ``None`` if no rule matched). Useful for ``git check-ignore -v``
         style reporting.
+
+        Args:
+            file_path: the path to decide.
+            is_dir: whether the path is a directory, when the caller already knows (a
+                ``find -type f`` stream, a ``scandir`` entry); then no system call is made.
+                ``None`` decides it as git does: a directory when *file_path* is a string
+                ending in a separator, or when ``lstat`` finds a directory on disk; a file
+                otherwise, which includes a missing path and a symlink to a directory.
+
+        Returns:
+            ``(ignored, rule)``, where *rule* is the deciding rule or ``None``.
         """
         path_file_object = self._expand_base_path(base_path=file_path)
-        is_file = path_file_object.is_file()
-        return self._ignore_decision(path_file_object, is_file)
+        if is_dir is None:
+            is_dir = _written_as_directory(file_path) or _is_directory_like_git(path_file_object)
+        return self._ignore_decision(path_file_object, not is_dir)
 
     def _ignore_decision(self, path_file_object: pathlib.Path, is_file: bool) -> "tuple[bool, IgnoreRule | None]":
         """
@@ -980,13 +1021,17 @@ class IncludeParser(_BaseParser):
         self._descend_cache = globs
         return globs
 
-    def match(self, file_path: PathLikeOrString) -> bool:
+    def match(self, file_path: PathLikeOrString, *, is_dir: bool | None = None) -> bool:
         """
         returns True if the path is kept by the include rules.
 
         A file is kept if it matches an include pattern (and is not negated).
         A directory is kept if it is itself whitelisted *or* if any descendant
         could match - so that copytree descends into it.
+
+        *is_dir* says whether the path is a directory, when the caller knows; it skips the
+        system call. Left out, a path is a directory when it is a string ending in a
+        separator or a directory on disk (a symlink to one included, as copytree follows it).
 
         >>> base = pathlib.Path(__file__).resolve().parents[2] / 'tests/example'
         >>> inc = IncludeParser()
@@ -1002,9 +1047,10 @@ class IncludeParser(_BaseParser):
         False
         """
         path_file_object = self._expand_base_path(base_path=file_path)
-        # Treat non-existent paths as leaves (a stdin filter passes paths that
-        # may not exist on disk); only descend into genuine directories.
-        is_dir = path_file_object.is_dir()
+        # A missing path is a leaf (a stdin filter passes paths that may not exist on disk) unless
+        # the caller says otherwise; a symlink to a directory is descended into, as copytree does.
+        if is_dir is None:
+            is_dir = _written_as_directory(file_path) or _is_directory(path_file_object)
         if self._keep_decision(path_file_object, is_dir=is_dir):
             return True
         if is_dir:
