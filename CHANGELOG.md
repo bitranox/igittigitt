@@ -8,11 +8,6 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
-### Changed
-
-- README: the Comparison section now lists features first, then git compatibility, then speed
-  and memory, and the git compatibility table has an igittigitt column.
-
 ## [2.6.2] - 2026-11-30
 
 ### Changed
@@ -27,7 +22,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 - README: a new "Comparison" section measures igittigitt against `pathspec` (pure-Python, `re2`
   and `hyperscan` backends) and `gitignore_parser` for speed, memory and agreement with git, says
   which Python versions the `re2` and `hyperscan` wheels cover, and lists features, including that
-  `pathspec` reads no nested `.gitignore` files: you assemble them yourself.
+  `pathspec` reads no nested `.gitignore` files: you assemble them yourself. It reads features
+  first, then git compatibility (with an igittigitt column beside git), then speed and memory.
 
 ## [2.6.1] - 2026-11-30
 
