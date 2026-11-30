@@ -26,16 +26,17 @@ Measured on a 112,593-entry project tree (`node_modules`, `.venv`, build output,
 `.gitignore` files) with GitHub's Python, Node and VisualStudio templates (417 rules), median of
 three interleaved runs against 2.5.2:
 
-| Workload                                | Linux (tmpfs)             | Windows (NTFS, VM)      |
-|-----------------------------------------|---------------------------|-------------------------|
-| `copytree` with `shutil_ignore`, total  | 7.5 s -> 0.84 s (8.9x)    | 40.3 s -> 7.1 s (5.7x)  |
-| walk calling `match()` per entry, total | 7.7 s -> 0.84 s (9.2x)    | 39.6 s -> 7.2 s (5.5x)  |
-| `parse_rule_files` alone                | 0.13 s -> 0.17 s (slower) | 2.15 s -> 1.49 s (1.4x) |
+| Workload                                   | Linux (tmpfs)           | Windows (NTFS, VM)      |
+|--------------------------------------------|-------------------------|-------------------------|
+| `copytree` with `shutil_ignore`, total     | 7.38 s -> 0.77 s (9.6x) | 40.3 s -> 6.84 s (5.9x) |
+| walk calling `match()` per entry, total    | 7.36 s -> 0.76 s (9.7x) | 40.2 s -> 7.04 s (5.7x) |
+| `parse_rule_files` alone                   | 0.12 s -> 0.11 s (1.2x) | 2.18 s -> 1.21 s (1.8x) |
+| 2,400 parsers of 1-12 rules, 23 paths each | 1.28 s -> 1.31 s (+2%)  | 10.3 s -> 10.5 s (+2%)  |
 
-On a fast local filesystem the discovery walk is slightly slower: deciding whether to enter each
-directory costs more there than the listings it skips. Memory stays flat: peak growth for 100,000
-and 400,000 paths through `match()` is the same 4.3 MB, and the index adds about 0.1 to 0.2 MB
-for 417 rules.
+The last row is the opposite case: many short-lived parsers with few rules and few paths each, as
+in a test harness. Each parser builds its lookup once and asks it only a few times, so that case
+stays about 2% slower. Memory stays flat: peak growth for 100,000 and 400,000 paths through
+`match()` is the same 4.3 MB, and the index adds about 0.1 to 0.2 MB for 417 rules.
 
 ## [2.5.2] - 2026-11-30
 

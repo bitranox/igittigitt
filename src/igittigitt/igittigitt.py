@@ -270,6 +270,48 @@ def _is_case_insensitive(pattern: "re.Pattern[str]") -> bool:
     return bool(leading and "i" in leading.group(1))
 
 
+@functools.lru_cache(maxsize=8)
+def _globs_ignore_case(flags: int) -> bool:
+    """Whether wcmatch matches case-insensitively with *flags* on this platform.
+
+    It is the same for every pattern, so it is read once from a trivial glob rather than from
+    each rule's regex: compiling every rule up front would cost more than a short match run saves.
+    """
+    return _is_case_insensitive(re.compile(wcmatch.glob.translate(["x"], flags=flags)[0][0]))
+
+
+@dataclass(frozen=True, slots=True)
+class _RuleShape:
+    """How the index files one glob: by full path, by literal name, by ``*suffix``, or by name regex."""
+
+    kind: str  # "path" | "literal" | "suffix" | "name"
+    base: str = ""
+    key: str = ""
+
+
+@functools.lru_cache(maxsize=4096)
+def _rule_shape(pattern_glob: str, case_insensitive: bool) -> _RuleShape:
+    """Classify *pattern_glob* for the index; pure, so callers building many small indexes share it.
+
+    Only a ``<literal base>/**/<one segment>`` glob is decided by the path's last segment;
+    anything else is matched on the full path.
+    """
+    split = _GLOBSTAR_TAIL.match(pattern_glob)
+    if split is None:
+        return _RuleShape("path")
+    base = _ESCAPED_CHAR.sub(r"\1", split["base"])
+    tail = split["tail"]
+    if _GLOB_CHARS & set(_ESCAPED_CHAR.sub("", split["base"])) or not tail or not base or base.endswith("/"):
+        return _RuleShape("path")
+    if case_insensitive and not tail.isascii():
+        return _RuleShape("name", base, tail)
+    if not _GLOB_CHARS & set(tail):
+        return _RuleShape("literal", base, tail.lower() if case_insensitive else tail)
+    if tail[0] == "*" and not _GLOB_CHARS & set(tail[1:]):
+        return _RuleShape("suffix", base, tail[1:].lower() if case_insensitive else tail[1:])
+    return _RuleShape("name", base, tail)
+
+
 @dataclass(frozen=True, slots=True)
 class _NameEntry:
     """A rule that git decides by the path's last segment alone, below one base directory."""
@@ -310,11 +352,11 @@ class _RuleIndex:
         self._rules = rules
         self._indexed = 0
         self._base_patterns: list[re.Pattern[str]] = []
-        self._base_ids: dict[tuple[str, bool], int] = {}
+        self._base_ids: dict[str, int] = {}
         self._literal: dict[str, list[_NameEntry]] = {}
         self._suffix: dict[str, list[_NameEntry]] = {}
         self._scan: list[_ScanEntry] = []
-        self._case_insensitive = False
+        self._case_insensitive = _globs_ignore_case(_WCMATCH_FLAGS)
         self._max_suffix = 0
         self._last_indexed: IgnoreRule | None = None
         self._extend()
@@ -350,40 +392,24 @@ class _RuleIndex:
         self._max_suffix = max((len(suffix) for suffix in self._suffix), default=0)
 
     def _add(self, index: int, rule: IgnoreRule) -> None:
-        case_insensitive = _is_case_insensitive(_compiled_pattern(rule.pattern_glob))
-        self._case_insensitive |= case_insensitive
-        split = _GLOBSTAR_TAIL.match(rule.pattern_glob)
-        base = _ESCAPED_CHAR.sub(r"\1", split["base"]) if split else ""
-        tail = split["tail"] if split else ""
-        literal_base = split is not None and not (_GLOB_CHARS & set(_ESCAPED_CHAR.sub("", split["base"])))
-        if not literal_base or not tail or not base or base.endswith("/"):
+        shape = _rule_shape(rule.pattern_glob, self._case_insensitive)
+        if shape.kind == "path":
             self._scan.append(_ScanEntry(index, rule, -1, None))
             return
-        entry = _NameEntry(index, self._base_id(base, case_insensitive), rule.match_file)
-        if self._add_by_name(entry, tail, case_insensitive):
+        base_id = self._base_id(shape.base)
+        if shape.kind == "name":
+            self._scan.append(_ScanEntry(index, rule, base_id, _compiled_pattern(shape.key)))
             return
-        self._scan.append(_ScanEntry(index, rule, entry.base_id, _compiled_pattern(tail)))
+        table = self._literal if shape.kind == "literal" else self._suffix
+        table.setdefault(shape.key, []).append(_NameEntry(index, base_id, rule.match_file))
 
-    def _base_id(self, base: str, case_insensitive: bool) -> int:
-        key = (base, case_insensitive)
-        if key not in self._base_ids:
-            self._base_ids[key] = len(self._base_patterns)
-            flags = re.IGNORECASE if case_insensitive else 0
+    def _base_id(self, base: str) -> int:
+        base_id = self._base_ids.get(base)
+        if base_id is None:
+            base_id = self._base_ids[base] = len(self._base_patterns)
+            flags = re.IGNORECASE if self._case_insensitive else 0
             self._base_patterns.append(re.compile(re.escape(base) + "/", flags))
-        return self._base_ids[key]
-
-    def _add_by_name(self, entry: _NameEntry, tail: str, case_insensitive: bool) -> bool:
-        """File *entry* under a literal name or a ``*suffix``; False when *tail* is neither."""
-        if case_insensitive and not tail.isascii():
-            return False
-        if not _GLOB_CHARS & set(tail):
-            table, key = self._literal, tail
-        elif tail[0] == "*" and not _GLOB_CHARS & set(tail[1:]):
-            table, key = self._suffix, tail[1:]
-        else:
-            return False
-        table.setdefault(key.lower() if case_insensitive else key, []).append(entry)
-        return True
+        return base_id
 
     def highest_match(self, str_path: str, is_file: bool) -> int:
         """Index of the last rule matching *str_path*, or -1; dir-only rules skip files."""
