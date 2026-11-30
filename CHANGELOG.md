@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-11-30
+
 ### Changed
 
 - Matching is several times faster with large `.gitignore` files. Like git, a pattern without a
