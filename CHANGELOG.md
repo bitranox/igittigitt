@@ -8,6 +8,12 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Fixed
+
+- `parse_rule_files` reads a nested `.gitignore` whose own name is matched by a parent rule, as
+  git does. It skipped such a file, so with `*` and `!*/` in the root (or `sub/*`), the negations
+  in `sub/.gitignore` were lost. A rule file is now skipped only when its directory is excluded.
+
 ## [2.5.1] - 2026-11-29
 
 ### Fixed

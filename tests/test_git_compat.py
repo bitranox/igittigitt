@@ -181,6 +181,21 @@ SCENARIOS: dict[str, tuple[dict[str, str], list[str]]] = {
         },
         ["a.txt", "sub/a.txt", "sub/important.txt", "sub/deep/important.txt"],
     ),
+    # git reads a .gitignore whose own name is ignored, as long as its directory is not excluded
+    "nested_gitignore_matched_by_parent_rule": (
+        {
+            ".gitignore": "*\n!*/\n",
+            "sub/.gitignore": "!keep.txt\n",
+        },
+        ["a.txt", "sub/a.txt", "sub/keep.txt", "sub/deep/keep.txt"],
+    ),
+    "nested_gitignore_matched_by_parent_glob": (
+        {
+            ".gitignore": "sub/*\n",
+            "sub/.gitignore": "!deep\n!a.txt\n",
+        },
+        ["sub/a.txt", "sub/b.txt", "sub/deep/f", "sub/other/f"],
+    ),
     "asterisk_runs": (
         {".gitignore": "***/ab\na/***/b\nq/****\n"},
         [
