@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.7.2] - 2026-11-30
+
 ### Changed
 
 - `match()` is faster for rules the name index cannot answer (patterns with a `/` inside, and
