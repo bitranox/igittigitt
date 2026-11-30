@@ -8,6 +8,11 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Changed
+
+- README: the Comparison section now lists features first, then git compatibility, then speed
+  and memory, and the git compatibility table has an igittigitt column.
+
 ## [2.6.2] - 2026-11-30
 
 ### Changed

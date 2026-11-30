@@ -52,6 +52,32 @@ How igittigitt compares with the two other Python libraries for `.gitignore` mat
 [`gitignore_parser`](https://pypi.org/project/gitignore-parser/). Measured in November 2026 with
 igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13.
 
+### Features
+
+|                                               | igittigitt                     | pathspec                                                                                                                    | gitignore_parser        |
+|-----------------------------------------------|--------------------------------|-----------------------------------------------------------------------------------------------------------------------------|-------------------------|
+| Reads nested per-directory `.gitignore` files | yes (`parse_rule_files`)       | **no**: it reads no files, so you find every `.gitignore`, rebase its patterns onto its directory and combine them yourself | no: one file per parser |
+| Directory-aware include / whitelist mode      | yes (`IncludeParser`)          | no: `match_files` keeps the matches (`negate=True` drops them), but parent directories are not kept                         | no                      |
+| `shutil.copytree` filter                      | yes                            | no                                                                                                                          | no                      |
+| Command-line tool                             | yes                            | no                                                                                                                          | no                      |
+| Matches without touching the disk             | no: it checks each path's type | yes                                                                                                                         | yes                     |
+
+### Git compatibility
+
+Checked against `git check-ignore` on seven cases chosen to probe known differences (excluded
+parent directories, `***`, a plain directory name). igittigitt matched git in all seven. The
+cases where another library differs:
+
+| Rules                           | Path                           | git     | igittigitt | pathspec    | gitignore_parser |
+|---------------------------------|--------------------------------|---------|------------|-------------|------------------|
+| `.venv`                         | `.venv/Lib/site-packages/m.py` | ignored | ignored    | ignored     | not ignored      |
+| `x/***/y`                       | `x/y`, `x/a/b/y`               | ignored | ignored    | not ignored | ignored          |
+| `build/` then `!build/keep.txt` | `build/keep.txt`               | ignored | ignored    | not ignored | not ignored      |
+| `/a/` then `!/a/b/`             | `a/b/c.txt`                    | ignored | ignored    | not ignored | ignored          |
+
+The last two are git's rule that a file cannot be re-included when a parent directory is
+excluded.
+
 ### Speed and memory
 
 One root `.gitignore` of 810 lines (GitHub's Python, Node and VisualStudio templates), a stream of
@@ -77,32 +103,6 @@ its pure-Python backend otherwise. As of November 2026, `google-re2` publishes w
 3.10 to 3.14 (none for 3.15), and `hyperscan` for CPython 3.10 to 3.15, both on Linux, macOS and
 Windows. On a Python without a wheel, pip tries to build from source, which needs a C++ compiler
 and the native library; for `google-re2` on Python 3.15 that build failed.
-
-### Git compatibility
-
-Checked against `git check-ignore` on seven cases chosen to probe known differences (excluded
-parent directories, `***`, a plain directory name). igittigitt matched git in all seven; the
-cases where another library differs:
-
-| Rules                           | Path                           | git     | pathspec    | gitignore_parser |
-|---------------------------------|--------------------------------|---------|-------------|------------------|
-| `.venv`                         | `.venv/Lib/site-packages/m.py` | ignored | ignored     | not ignored      |
-| `x/***/y`                       | `x/y`, `x/a/b/y`               | ignored | not ignored | ignored          |
-| `build/` then `!build/keep.txt` | `build/keep.txt`               | ignored | not ignored | not ignored      |
-| `/a/` then `!/a/b/`             | `a/b/c.txt`                    | ignored | not ignored | ignored          |
-
-The last two are git's rule that a file cannot be re-included when a parent directory is
-excluded.
-
-### Features
-
-|                                               | igittigitt                     | pathspec                                                                                                                    | gitignore_parser        |
-|-----------------------------------------------|--------------------------------|-----------------------------------------------------------------------------------------------------------------------------|-------------------------|
-| Reads nested per-directory `.gitignore` files | yes (`parse_rule_files`)       | **no**: it reads no files, so you find every `.gitignore`, rebase its patterns onto its directory and combine them yourself | no: one file per parser |
-| Directory-aware include / whitelist mode      | yes (`IncludeParser`)          | no: `match_files` keeps the matches (`negate=True` drops them), but parent directories are not kept                         | no                      |
-| `shutil.copytree` filter                      | yes                            | no                                                                                                                          | no                      |
-| Command-line tool                             | yes                            | no                                                                                                                          | no                      |
-| Matches without touching the disk             | no: it checks each path's type | yes                                                                                                                         | yes                     |
 
 **Which one to use.** For one `.gitignore` applied to a list of file paths where speed matters
 most, `pathspec` with `google-re2` or `hyperscan` installed is the fastest. For a real repository
