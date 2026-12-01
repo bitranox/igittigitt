@@ -16,6 +16,13 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
   rule order and results are unchanged; UNC and `\\?\` paths on Windows are still spelled by
   `pathlib`.
 
+### Documentation
+
+- README and the `python-gitignore` skill: the comparison with pathspec and gitignore_parser is
+  measured again with this release (igittigitt 0.53 s / 2.08 s on 105k / 422k paths, before
+  1.35 s / 5.17 s). pathspec with `re2` or `hyperscan` is now about 5x faster than igittigitt,
+  and its pure-Python backend about 12x slower.
+
 ## [2.7.2] - 2026-11-30
 
 ### Changed

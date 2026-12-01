@@ -34,13 +34,15 @@ a longer segment is not a globstar: `a***b` behaves like `a*b` and never crosses
 | Keep only matching files (whitelist) | `igittigitt.IncludeParser` (directory-aware)           | inverting a matcher by hand (breaks on parent dirs)                                    |
 | Filter a huge `find` stream          | `igittigitt filter` (CLI, streaming)                   | loading all paths into memory                                                          |
 
-`pathspec` (1.x) matches one `.gitignore` 12-14x faster than igittigitt, with flat memory when
+`pathspec` (1.x) matches one `.gitignore` about 5x faster than igittigitt, with flat memory when
 fed a stream, once its optional `re2` (`google-re2`) or `hyperscan` package is installed: it then
 picks that backend by default, or you name one with
-`GitIgnoreSpec.from_lines(lines, backend="re2")`. On Python 3.15 only `hyperscan` installs from
-a wheel. With neither installed it falls back to a pure-Python backend about 5x slower than
-igittigitt. On 105k and 422k files against an 810-line `.gitignore` every backend ignored exactly
-what igittigitt ignored, but pathspec differs from git in edge cases: after `build/` and
+`GitIgnoreSpec.from_lines(lines, backend="re2")`. `google-re2` has wheels for CPython 3.10 to
+3.14 and `hyperscan` for 3.10 to 3.15, so on 3.15 only `hyperscan` installs without a compiler.
+With neither installed it falls back to a pure-Python backend about 12x slower than igittigitt.
+Both figures come from streaming 105k and 422k paths through one 810-line `.gitignore` on Python
+3.13, where every backend ignored exactly what igittigitt ignored; pathspec still differs from
+git in edge cases: after `build/` and
 `!build/keep.txt` git keeps `build/keep.txt` ignored (a file under an excluded directory cannot
 be re-included) while pathspec re-includes it, and `x/***/y` matches only `x/a/y` in pathspec but
 also `x/y` and `x/a/b/y` in git. It keeps only the files that match (`match_files`), or drops

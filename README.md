@@ -92,11 +92,11 @@ only.
 
 | Library                              | 105k files | 422k files | Peak memory | Compared with igittigitt |
 |--------------------------------------|------------|------------|-------------|--------------------------|
-| igittigitt (`IgnoreParser.match`)    | 1.35 s     | 5.17 s     | 29-31 MB    | -                        |
-| pathspec, pure-Python backend        | 6.15 s     | 25.34 s    | 16 MB       | 4.6-4.9x slower          |
-| pathspec with `google-re2` installed | 0.10 s     | 0.37 s     | 19 MB       | 13-14x faster            |
-| pathspec with `hyperscan` installed  | 0.11 s     | 0.44 s     | 27 MB       | 12x faster               |
-| gitignore_parser                     | 249 s      | not run    | 13 MB       | about 185x slower        |
+| igittigitt (`IgnoreParser.match`)    | 0.53 s     | 2.08 s     | 26-27 MB    | -                        |
+| pathspec, pure-Python backend        | 6.36 s     | 25.23 s    | 16 MB       | 12x slower               |
+| pathspec with `google-re2` installed | 0.10 s     | 0.38 s     | 18-19 MB    | 5.3-5.5x faster          |
+| pathspec with `hyperscan` installed  | 0.11 s     | 0.45 s     | 25 MB       | 4.6-4.7x faster          |
+| gitignore_parser                     | 263 s      | not run    | 13 MB       | about 490x slower        |
 
 All four pathspec and igittigitt runs ignored exactly the same files (90,386 of 105,416, and
 361,919 of 421,961). gitignore_parser left 20,000 files inside a `.venv` directory unignored.
