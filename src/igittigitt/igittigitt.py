@@ -5,6 +5,7 @@ import pathlib
 import platform
 import re
 import stat
+import string
 import sys
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -152,6 +153,15 @@ def _written_as_directory(path: PathLikeOrString) -> bool:
 _WINDOWS_PATHS = os.sep == "\\"
 #: Length of a drive-letter root in posix form, ``C:/``.
 _DRIVE_ROOT_LENGTH = len("C:/")
+#: The characters every supported Python's ``pathlib`` reads as a drive letter. Python 3.12 and
+#: later also take any other character before the colon (``1:``), 3.10 and 3.11 do not, so such a
+#: path is left to ``pathlib`` to be spelled as the running version spells it.
+_DRIVE_LETTERS = frozenset(string.ascii_letters)
+
+
+def _starts_with_drive_root(path: str, separator: str) -> bool:
+    """Whether *path* begins with a drive-letter root such as ``C:`` plus *separator*."""
+    return path[1:3] == ":" + separator and path[0] in _DRIVE_LETTERS
 
 
 def _absolute_native(path: PathLikeOrString) -> str:
@@ -176,7 +186,7 @@ def _posix_form(absolute: str, *, windows: bool = _WINDOWS_PATHS) -> str:
     """
     if not windows:
         return absolute
-    if absolute[1:3] == ":\\":
+    if _starts_with_drive_root(absolute, "\\"):
         return absolute.replace("\\", "/")
     return pathlib.PureWindowsPath(absolute).as_posix()
 
@@ -191,7 +201,7 @@ def _posix_parent(posix: str, *, windows: bool = _WINDOWS_PATHS) -> str:
     """
     cut = posix.rfind("/")
     if windows:
-        if posix[1:3] == ":/":
+        if _starts_with_drive_root(posix, "/"):
             return posix[:cut] if cut >= _DRIVE_ROOT_LENGTH else posix[:_DRIVE_ROOT_LENGTH]
         return pathlib.PureWindowsPath(posix).parent.as_posix()
     if posix.startswith("//"):
