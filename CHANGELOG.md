@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.7.3] - 2026-12-01
+
 ### Changed
 
 - `match()`, `match_with_rule()` and the `shutil.copytree` callbacks no longer build `pathlib`
