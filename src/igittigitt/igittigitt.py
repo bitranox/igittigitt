@@ -128,15 +128,13 @@ class _DirectoryListing:
         return (self._directory / name).is_dir()
 
 
-def _is_directory(path: pathlib.Path) -> bool:
-    """Whether *path* is a directory; one that cannot be examined is not, as for git's stat check.
+def _is_directory(path: PathLikeOrString) -> bool:
+    """Whether *path* is a directory, following symlinks; one that cannot be examined is not.
 
-    ``Path.is_dir`` re-raises a permission error before Python 3.14, so it is caught here.
+    ``os.path.isdir`` answers False for any path it cannot stat, where ``Path.is_dir`` re-raised a
+    permission error before Python 3.14, and it needs no ``Path`` for a string.
     """
-    try:
-        return path.is_dir()
-    except OSError:
-        return False
+    return os.path.isdir(path)
 
 
 def _written_as_directory(path: PathLikeOrString) -> bool:
@@ -149,7 +147,64 @@ def _written_as_directory(path: PathLikeOrString) -> bool:
     return text.endswith(("/", os.sep))
 
 
-def _is_directory_like_git(path: pathlib.Path) -> bool:
+#: Whether this OS writes paths the Windows way; the string helpers below take it as a parameter so
+#: tests can check both spellings on any OS.
+_WINDOWS_PATHS = os.sep == "\\"
+#: Length of a drive-letter root in posix form, ``C:/``.
+_DRIVE_ROOT_LENGTH = len("C:/")
+
+
+def _absolute_native(path: PathLikeOrString) -> str:
+    """*path* with ``~`` expanded, made absolute and normalised, symlinks NOT resolved, as a native string.
+
+    It is the text ``_BaseParser._expand_base_path`` wraps in a ``Path``; matching a path builds
+    no ``Path`` (several object constructions per call, the largest cost per path on Windows).
+    A ``bytes`` path is refused with the ``TypeError`` ``pathlib`` gives for it.
+    """
+    raw = os.fspath(path)
+    if not isinstance(raw, str):
+        pathlib.PurePath(raw)  # raises the TypeError a Path always raised for bytes
+    return os.path.abspath(os.path.expanduser(raw))
+
+
+def _posix_form(absolute: str, *, windows: bool = _WINDOWS_PATHS) -> str:
+    """``Path(absolute).as_posix()`` for a path from :func:`_absolute_native`, without building a Path.
+
+    A normalised POSIX path is already its own posix form. On Windows a drive-letter path only
+    needs its separators turned; any other form (UNC, ``\\\\?\\``) is left to ``pathlib``, which
+    spells its root in ways a separator swap does not (``\\\\server\\share`` -> ``//server/share/``).
+    """
+    if not windows:
+        return absolute
+    if absolute[1:3] == ":\\":
+        return absolute.replace("\\", "/")
+    return pathlib.PureWindowsPath(absolute).as_posix()
+
+
+def _posix_parent(posix: str, *, windows: bool = _WINDOWS_PATHS) -> str:
+    """``PurePath(posix).parent.as_posix()`` for a path from :func:`_posix_form`; a root is its own parent.
+
+    >>> _posix_parent("/a/b", windows=False), _posix_parent("/a", windows=False), _posix_parent("/", windows=False)
+    ('/a', '/', '/')
+    >>> _posix_parent("C:/a", windows=True), _posix_parent("C:/", windows=True)
+    ('C:/', 'C:/')
+    """
+    cut = posix.rfind("/")
+    if windows:
+        if posix[1:3] == ":/":
+            return posix[:cut] if cut >= _DRIVE_ROOT_LENGTH else posix[:_DRIVE_ROOT_LENGTH]
+        return pathlib.PureWindowsPath(posix).parent.as_posix()
+    if posix.startswith("//"):
+        return pathlib.PurePosixPath(posix).parent.as_posix()  # "//" is a root of its own on POSIX
+    return posix[:cut] if cut > 0 else "/"
+
+
+def _child_prefix(posix_directory: str) -> str:
+    """The text to put before an entry name to spell ``(Path(directory) / name).as_posix()``."""
+    return posix_directory if posix_directory.endswith("/") else posix_directory + "/"
+
+
+def _is_directory_like_git(path: PathLikeOrString) -> bool:
     """Whether *path* is a directory on disk, decided as git decides it: by ``lstat``.
 
     A symlink to a directory is therefore not a directory, and a missing or unreadable path is a
@@ -879,7 +934,7 @@ class IgnoreParser(_BaseParser):
     def _skips_directory(self, directory: pathlib.Path) -> bool:
         # git does not enter an excluded directory, so it reads no rule file inside it; a pattern
         # matching a rule file itself (``*``, ``sub/*``) does not stop git reading that file
-        return self._ancestor_pruning_rule(directory) is not None
+        return self._ancestor_pruning_rule(directory.as_posix()) is not None
 
     # match{{{
     def match(self, file_path: PathLikeOrString, *, is_dir: bool | None = None) -> bool:
@@ -930,12 +985,12 @@ class IgnoreParser(_BaseParser):
         Returns:
             ``(ignored, rule)``, where *rule* is the deciding rule or ``None``.
         """
-        path_file_object = self._expand_base_path(base_path=file_path)
+        absolute = _absolute_native(file_path)
         if is_dir is None:
-            is_dir = _written_as_directory(file_path) or _is_directory_like_git(path_file_object)
-        return self._ignore_decision(path_file_object, not is_dir)
+            is_dir = _written_as_directory(file_path) or _is_directory_like_git(absolute)
+        return self._ignore_decision(_posix_form(absolute), not is_dir)
 
-    def _ignore_decision(self, path_file_object: pathlib.Path, is_file: bool) -> "tuple[bool, IgnoreRule | None]":
+    def _ignore_decision(self, posix_path: str, is_file: bool) -> "tuple[bool, IgnoreRule | None]":
         """
         If any *ancestor directory* is excluded (and not re-included at its own
         level) the path is ignored and nothing below can re-include it. Otherwise
@@ -943,33 +998,32 @@ class IgnoreParser(_BaseParser):
         memoized per directory (bounded LRU), so sibling paths sharing a parent
         do not recompute it. O(depth x #rules) on a cache miss, O(1) on a hit.
         """
-        pruning_rule = self._ancestor_pruning_rule(path_file_object.parent)
+        pruning_rule = self._ancestor_pruning_rule(_posix_parent(posix_path))
         if pruning_rule is not None:
             return True, pruning_rule
 
         # the path itself
-        rule = self._last_matching_rule(path_file_object.as_posix(), is_file=is_file)
+        rule = self._last_matching_rule(posix_path, is_file=is_file)
         if rule is None:
             return False, None
         return (not rule.is_negation_rule), rule
 
-    def _ancestor_pruning_rule(self, directory: pathlib.Path) -> IgnoreRule | None:
+    def _ancestor_pruning_rule(self, key: str) -> IgnoreRule | None:
         """
         Return the rule that excludes *directory* or one of its ancestors (so its
         whole subtree is pruned), or ``None`` if none does. Memoized per directory
         in a bounded LRU; recurses into the parent so the shallowest excluding
         rule wins, matching git's top-down evaluation.
         """
-        key = directory.as_posix()
         cache = self._dir_cache
         cached = cache.get(key, _CACHE_MISS)
         if cached is not _CACHE_MISS:
             cache.move_to_end(key)
             return cached  # type: ignore[return-value]
 
-        parent = directory.parent
+        parent = _posix_parent(key)
         result: IgnoreRule | None = None
-        if parent != directory:
+        if parent != key:
             result = self._ancestor_pruning_rule(parent)
         if result is None:
             rule = self._last_matching_rule(key, is_file=False)
@@ -998,10 +1052,10 @@ class IgnoreParser(_BaseParser):
         # .gitignore has few rules.
         path_base_dir = self._expand_base_path(base_path=base_dir)
         listing = _DirectoryListing(path_base_dir)
+        prefix = _child_prefix(path_base_dir.as_posix())
         ignore_files: set[str] = set()
         for file in file_names:
-            full = path_base_dir / file
-            ignored, _rule = self._ignore_decision(full, is_file=listing.is_file(file))
+            ignored, _rule = self._ignore_decision(prefix + file, is_file=listing.is_file(file))
             if ignored:
                 ignore_files.add(file)
         return ignore_files
@@ -1044,20 +1098,19 @@ class IncludeParser(_BaseParser):
         position = self._highest_rule_index(str_path, is_file)
         return (position, self.rules[position]) if position >= 0 else None
 
-    def _ancestor_keep(self, directory: pathlib.Path) -> tuple[int, IgnoreRule] | None:
+    def _ancestor_keep(self, key: str) -> tuple[int, IgnoreRule] | None:
         """
         Highest (index, rule) matching *directory* or any ancestor (as dirs).
         Memoized per directory in a bounded LRU so siblings reuse it.
         """
-        key = directory.as_posix()
         cache = self._keep_cache
         cached = cache.get(key, _CACHE_MISS)
         if cached is not _CACHE_MISS:
             cache.move_to_end(key)
             return cached  # type: ignore[return-value]
 
-        parent = directory.parent
-        best = self._ancestor_keep(parent) if parent != directory else None
+        parent = _posix_parent(key)
+        best = self._ancestor_keep(parent) if parent != key else None
         here = self._highest_match(key, is_file=False)
         if here is not None and (best is None or here[0] > best[0]):
             best = here
@@ -1069,15 +1122,15 @@ class IncludeParser(_BaseParser):
                 cache.popitem(last=False)
         return best
 
-    def _keep_decision(self, path_file_object: pathlib.Path, is_dir: bool) -> bool:
+    def _keep_decision(self, posix_path: str, is_dir: bool) -> bool:
         """
         True if the path is whitelisted. A directory include cascades to its
         contents: the path is kept if the *last* (insertion order) rule matching
         the path itself or any ancestor directory is a (non-negation) include.
         A later negation re-excludes within an included tree (rsync-like).
         """
-        best = self._highest_match(path_file_object.as_posix(), is_file=not is_dir)
-        ancestor = self._ancestor_keep(path_file_object.parent)
+        best = self._highest_match(posix_path, is_file=not is_dir)
+        ancestor = self._ancestor_keep(_posix_parent(posix_path))
         if ancestor is not None and (best is None or ancestor[0] > best[0]):
             best = ancestor
         return best is not None and not best[1].is_negation_rule
@@ -1134,15 +1187,15 @@ class IncludeParser(_BaseParser):
         >>> inc.match(base / "test__pycache__/test")
         False
         """
-        path_file_object = self._expand_base_path(base_path=file_path)
+        absolute = _absolute_native(file_path)
         # A missing path is a leaf (a stdin filter passes paths that may not exist on disk) unless
         # the caller says otherwise; a symlink to a directory is descended into, as copytree does.
         if is_dir is None:
-            is_dir = _written_as_directory(file_path) or _is_directory(path_file_object)
-        if self._keep_decision(path_file_object, is_dir=is_dir):
+            is_dir = _written_as_directory(file_path) or _is_directory(absolute)
+        posix = _posix_form(absolute)
+        if self._keep_decision(posix, is_dir=is_dir):
             return True
         if is_dir:
-            posix = path_file_object.as_posix()
             for descend_glob in self._descend_globs():
                 if _globmatch(posix, descend_glob):
                     return True
@@ -1159,13 +1212,14 @@ class IncludeParser(_BaseParser):
         path_base_dir = self._expand_base_path(base_path=base_dir)
         descend_globs = self._descend_globs()
         listing = _DirectoryListing(path_base_dir)
+        prefix = _child_prefix(path_base_dir.as_posix())
         ignore_files: set[str] = set()
         for file in file_names:
-            full = path_base_dir / file
+            full = prefix + file
             is_dir = listing.is_dir(file)
             if self._keep_decision(full, is_dir=is_dir):
                 continue
-            if is_dir and any(_globmatch(full.as_posix(), descend_glob) for descend_glob in descend_globs):
+            if is_dir and any(_globmatch(full, descend_glob) for descend_glob in descend_globs):
                 continue
             ignore_files.add(file)
         return ignore_files

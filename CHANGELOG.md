@@ -8,6 +8,14 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Changed
+
+- `match()`, `match_with_rule()` and the `shutil.copytree` callbacks no longer build `pathlib`
+  objects for each path they decide: the path and its parent directories are handled as strings.
+  Building those objects was the largest remaining cost per path, most of all on Windows. Paths,
+  rule order and results are unchanged; UNC and `\\?\` paths on Windows are still spelled by
+  `pathlib`.
+
 ## [2.7.2] - 2026-11-30
 
 ### Changed

@@ -181,11 +181,12 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel"]
 "src/igittigitt/adapters/config/*.py" = ["PLR0913", "FBT001", "FBT002"]
 "src/igittigitt/adapters/memory/*.py" = ["PLR0913", "FBT001", "FBT002"]
 # Core engine: a ported, doctest-heavy module with an established public API.
-# It deliberately uses os.path (not pathlib) so it never resolves symlinks, and
-# keeps boolean-flag function signatures used by the doctests; both are by design.
+# It deliberately uses os.path (not pathlib) so it never resolves symlinks and builds
+# no Path per matched path (several object constructions, the largest per-path cost on
+# Windows), and keeps boolean-flag function signatures used by the doctests; both are by design.
 "src/igittigitt/igittigitt.py" = [
   "SLF001", "PLR0913", "N818", "FBT001", "FBT002", "C408", "SIM108", "SIM113",
-  "PTH100", "PTH111", "PTH123", "PTH207", "PLW2901", "PERF401", "T201",
+  "PTH100", "PTH111", "PTH112", "PTH123", "PTH207", "PLW2901", "PERF401", "T201",
 ]
 
 [tool.pyright]
