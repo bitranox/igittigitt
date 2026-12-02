@@ -1,16 +1,7 @@
 version: 2
+# No pip ecosystem: bmk's gate raises the dependency floors and refreshes uv.lock itself, and CI no
+# longer runs on pull requests, so a Dependabot pip PR would arrive untested.
 updates:
-  - package-ecosystem: "pip"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    allow:
-      - dependency-type: "direct"
-    labels:
-      - "dependencies"
-    commit-message:
-      prefix: "deps"
-      include: "scope"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

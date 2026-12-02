@@ -1,10 +1,8 @@
 name: CodeQL
 
+# Weekly scan plus a manual start; no push or pull_request trigger (see default_cicd_public.yml).
 on:
-  push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
+  workflow_dispatch:
   schedule:
     - cron: '0 8 * * 1'
 

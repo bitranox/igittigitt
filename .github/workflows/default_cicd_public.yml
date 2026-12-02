@@ -1,10 +1,10 @@
 name: CI
 
+# No push or pull_request trigger: the local bmk gate (Linux, plus Windows on a Windows VM when
+# [tool.ci].os lists Windows) is what gates a push and a release. GitHub CI is the nightly canary,
+# and anyone can start it by hand (Actions tab, or `gh workflow run CI --ref <branch>`).
 on:
-  push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
+  workflow_dispatch:
   schedule:
     # Run daily at 3:17 AM UTC (off-peak hours, odd minute to avoid congestion)
     - cron: '17 3 * * *'
@@ -178,7 +178,7 @@ jobs:
           except ModuleNotFoundError:
               import pip._vendor.tomli as tomllib
 
-          # Push and pull_request runs install exactly the tree uv.lock pins - versions
+          # A run started by hand installs exactly the tree uv.lock pins - versions
           # plus file hashes, which uv verifies - so CI tests what the lock ships and no
           # release published upstream since the last lock refresh can enter the build.
           # The nightly schedule run resolves afresh instead (still inside the project's

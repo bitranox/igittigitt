@@ -56,22 +56,66 @@ jobs:
     environment: pypi
     permissions:
       contents: read
-      # id-token is required for OIDC / PyPI Trusted Publisher. It is harmless when
-      # a PYPI_API_TOKEN secret is configured, in which case the token path runs.
+      # id-token is what the PyPI Trusted Publisher (OIDC) exchange needs. It is the ONLY way
+      # this workflow publishes: there is no API-token path.
       id-token: write
     steps:
-      - name: Select PyPI auth method
-        id: auth
+      - name: Refuse a PyPI API token
+        # A token secret left in place is a credential nothing should use; publishing with it
+        # would also skip the Trusted Publisher binding. Fail rather than ignore it.
         env:
           PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         run: |
           if [ -n "$PYPI_API_TOKEN" ]; then
-            echo "PYPI_API_TOKEN is set; publishing with the API token."
-            echo "method=token" >> "$GITHUB_OUTPUT"
-          else
-            echo "No PYPI_API_TOKEN; publishing via OIDC Trusted Publisher."
-            echo "method=oidc" >> "$GITHUB_OUTPUT"
+            echo "::error title=PyPI API token present::This repository (or its 'pypi' environment) still has a PYPI_API_TOKEN secret. Releases publish only through a PyPI Trusted Publisher (OIDC). Delete the secret in Settings > Secrets and variables > Actions and in Settings > Environments > pypi, then re-run this workflow."
+            exit 1
           fi
+
+      - name: Require a PyPI Trusted Publisher
+        # Exchange this run's OIDC token for a PyPI upload token before anything is uploaded,
+        # so a missing or mismatched Trusted Publisher fails here with the values to enter,
+        # rather than as a bare 'invalid-publisher' inside the upload step. The minted token is
+        # masked and discarded; the publish action mints its own.
+        shell: python
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          import json, os, sys, urllib.error, urllib.request
+
+          def fail(detail: str) -> None:
+              owner, _, name = os.environ["REPO"].partition("/")
+              print(
+                  "::error title=No PyPI Trusted Publisher::" + detail + " Add a Trusted Publisher on "
+                  f"PyPI (project > Settings > Publishing, or a pending publisher for a new project) with "
+                  f"owner '{owner}', repository '{name}', workflow 'default_release_public.yml', "
+                  "environment 'pypi'. Releases publish only through OIDC; there is no token fallback."
+              )
+              sys.exit(1)
+
+          def fetch(request: urllib.request.Request) -> dict[str, object]:
+              with urllib.request.urlopen(request, timeout=30) as reply:
+                  return json.loads(reply.read())
+
+          url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+          bearer = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+          if not url or not bearer:
+              fail("This job cannot request an OIDC token (permissions: id-token: write is missing).")
+          audience = fetch(urllib.request.Request("https://pypi.org/_/oidc/audience"))["audience"]
+          oidc_request = urllib.request.Request(f"{url}&audience={audience}", headers={"Authorization": f"bearer {bearer}"})
+          oidc_token = fetch(oidc_request)["value"]
+          print(f"::add-mask::{oidc_token}")
+          mint = urllib.request.Request(
+              "https://pypi.org/_/oidc/mint-token",
+              data=json.dumps({"token": oidc_token}).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          try:
+              minted = fetch(mint)
+          except urllib.error.HTTPError as error:
+              fail(f"PyPI refused this run's OIDC token (HTTP {error.code}: {error.read().decode(errors='replace')[:500]}).")
+          print(f"::add-mask::{minted.get('token', '')}")
+          print("PyPI accepted this run's OIDC token: a Trusted Publisher matches.")
 
       - name: Download artifacts
         uses: actions/download-artifact@v8
@@ -79,16 +123,7 @@ jobs:
           name: dist
           path: dist/
 
-      - name: Publish to PyPI (API token)
-        if: steps.auth.outputs.method == 'token'
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
-          attestations: false
-          skip-existing: true
-
       - name: Publish to PyPI (Trusted Publisher / OIDC)
-        if: steps.auth.outputs.method == 'oidc'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           attestations: true
