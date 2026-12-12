@@ -8,6 +8,13 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Fixed
+
+- A bracket expression that lists a `/` (`[d/]`, `src/[!/]`, `[a-c/]x`) matches as in git: the
+  `/` is never matched, so `[d/]` matches `d` and `[!/]` any one character. wcmatch read the `[`
+  of such a bracket as a literal character, so these patterns matched nothing, and `[/]` matched
+  a path named `[/]`, which git never ignores.
+
 ## [2.7.5] - 2026-12-13
 
 ### Fixed

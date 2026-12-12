@@ -155,6 +155,15 @@ SCENARIOS: dict[str, tuple[dict[str, str], list[str]]] = {
         {".gitignore": "*.py[cod]\nfile[0-9].txt\n"},
         ["m.pyc", "m.pyo", "m.pyd", "m.py", "file1.txt", "fileA.txt"],
     ),
+    # a bracket expression never matches "/", so "[d/]" matches "d"; the "/" still anchors it
+    "slash_in_char_class": (
+        {".gitignore": "[d/]\nsrc/[!/]\nlib/[a-c/]x\n[/]\n"},
+        ["d/f", "x/d/f", "src/a", "src/ab", "src/c/f", "lib/bx", "lib/dx", "[/]", "[", "]"],
+    ),
+    "slash_in_negated_char_class": (
+        {"sub/.gitignore": "[!a/]\n![!/]/keep\n[+-/]\n"},
+        ["sub/a", "sub/c", "sub/b/keep", "sub/b/f", "sub/+", "sub/-", "sub/ab"],
+    ),
     "glob_characters_in_directory_names": (
         {"a[1]/.gitignore": "*.log\n", "b?c/.gitignore": "x\n"},
         ["a[1]/a.log", "a[1]/b.txt", "a1/a.log", "b?c/x", "bzc/x"],
