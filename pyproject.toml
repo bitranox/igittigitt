@@ -16,7 +16,7 @@ dependencies = [
     "lib_log_rich>=8.3.1",
     # Imported directly (adapters/logging/setup.py) to read the LOG_* lines of a .env.
     "python-dotenv>=1.2.4",
-    "lib_layered_config>=9.1.0",
+    "lib_layered_config>=9.1.1",
     # Reads --set values (adapters/config/json_value.py), imported directly. No version here: pydantic
     # pins its pydantic-core exactly, and a floor raised by the dependency update to a newer
     # pydantic-core than that pin would make the project unresolvable.

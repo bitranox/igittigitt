@@ -13,6 +13,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 - A `--set` value holding a byte that is not valid UTF-8 (on POSIX it reaches Python as a lone
   surrogate) is again kept as the text given. 2.7.4 handed such text to pydantic-core, which raised
   `TypeError`, and the command failed.
+- Runtime floor raised: `lib_layered_config>=9.1.1`, which keeps an environment value holding such
+  a byte as text too.
 
 ## [2.7.4] - 2026-12-13
 
