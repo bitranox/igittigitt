@@ -1389,7 +1389,7 @@ wheels = [
 
 [[package]]
 name = "igittigitt"
-version = "2.7.4"
+version = "2.7.5"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
@@ -1441,7 +1441,7 @@ requires-dist = [
     { name = "import-linter", marker = "extra == 'dev'", specifier = ">=2.15" },
     { name = "jaraco-context", marker = "extra == 'dev'", specifier = ">=6.1.2" },
     { name = "lib-cli-exit-tools", specifier = ">=2.5.0" },
-    { name = "lib-layered-config", specifier = ">=9.1.0" },
+    { name = "lib-layered-config", specifier = ">=9.1.1" },
     { name = "lib-log-rich", specifier = ">=8.3.1" },
     { name = "pip-audit", marker = "extra == 'dev'", specifier = ">=2.10.1" },
     { name = "pydantic", specifier = ">=2.14.4" },
@@ -1631,7 +1631,7 @@ wheels = [
 
 [[package]]
 name = "lib-layered-config"
-version = "9.1.0"
+version = "9.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lib-cli-exit-tools" },
@@ -1641,9 +1641,9 @@ dependencies = [
     { name = "rtoml", marker = "python_full_version < '3.14'" },
     { name = "tomli", marker = "python_full_version == '3.14.*'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8a/cb/4c11916f826af255629532f57b1a85f8b105a53633ba63a160e4db576e54/lib_layered_config-9.1.0.tar.gz", hash = "sha256:2ac14f2defd226d6c9e9d8becce0f8503ff42d1faf81873739e908efba883e6a", size = 580704, upload-time = "2026-12-12T23:06:18.577Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d1/a2/f854c9d452d953a8ac2070695626d21b93717cb962fbc07b237124a2f976/lib_layered_config-9.1.1.tar.gz", hash = "sha256:07786fa4fc49d2410e9cc8b1551506efe5095f77a7f64352311a3e9811b1e22f", size = 581087, upload-time = "2026-12-13T03:49:45.176Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d6/bd/8597c6fa5b2da7e6576c99c4804659c91251e347da2bb535caa46ee724db/lib_layered_config-9.1.0-py3-none-any.whl", hash = "sha256:37e109d67b5e4f76b61c1882603815b2a7df1ebe88ca91842c29f297b5f33a43", size = 231848, upload-time = "2026-12-12T23:06:17.144Z" },
+    { url = "https://files.pythonhosted.org/packages/31/9a/459aa4a390b166b495b524b9bc80b2bc03eeda8e3b496b1c76f6f0531679/lib_layered_config-9.1.1-py3-none-any.whl", hash = "sha256:637ba6296eedb3a7416acbba5807922525630ed82fb71a91b8ad607fa5d73347", size = 231935, upload-time = "2026-12-13T03:49:43.554Z" },
 ]
 
 [[package]]
