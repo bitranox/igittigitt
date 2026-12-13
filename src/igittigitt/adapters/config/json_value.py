@@ -163,7 +163,10 @@ def read_with_pydantic_core(text: str) -> object:
         igittigitt.adapters.config.json_value.JsonValueError: number is infinity when parsed as double
     """
     try:
-        value: object = pydantic_core.from_json(text, allow_inf_nan=False)
+        # Encoded first: a lone surrogate (an argv or environment byte that is not UTF-8, decoded
+        # with surrogateescape) then raises UnicodeEncodeError, a ValueError, and is refused as the
+        # stdlib reader refuses it; pydantic-core given the str raises TypeError.
+        value: object = pydantic_core.from_json(text.encode("utf-8"), allow_inf_nan=False)
     except ValueError as error:
         if str(error).startswith(_PYDANTIC_CORE_TOO_DEEP):
             return read_with_stdlib(text)

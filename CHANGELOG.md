@@ -8,6 +8,12 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Fixed
+
+- A `--set` value holding a byte that is not valid UTF-8 (on POSIX it reaches Python as a lone
+  surrogate) is again kept as the text given. 2.7.4 handed such text to pydantic-core, which raised
+  `TypeError`, and the command failed.
+
 ## [2.7.4] - 2026-12-13
 
 ### Changed

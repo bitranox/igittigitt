@@ -31,6 +31,8 @@ _CORPUS: tuple[str, ...] = (
     '"text"',
     '"caf\\u00e9"',
     '"a\\ud83d\\ude00b"',
+    '"a' + chr(0xDCFF) + 'b"',
+    '{"k' + chr(0xDCFF) + '": 1}',
     '{"a": [1, {"b": null}]}',
     '{"a": 1, "a": 2}',
     " \t[1]\n",
@@ -123,8 +125,9 @@ def test_the_pydantic_core_reader_answers_as_the_stdlib_reader_does(text: str) -
         ("[" * 1025 + "]" * 1025, "[" * 1025 + "]" * 1025),
         ("42", 42),
         ("DEBUG", "DEBUG"),
+        ("a" + chr(0xDCFF) + "b", "a" + chr(0xDCFF) + "b"),
     ],
-    ids=["nan", "infinity", "1e400", "lone-surrogate", "big-int", "too-deep", "int", "word"],
+    ids=["nan", "infinity", "1e400", "lone-surrogate", "big-int", "too-deep", "int", "word", "raw-surrogate"],
 )
 def test_coerce_value_keeps_the_released_answers(text: str, expected: object) -> None:
     # The answers earlier releases gave with orjson, which the rules keep.
