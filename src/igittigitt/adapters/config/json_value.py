@@ -1,9 +1,7 @@
-"""Read one JSON value with orjson where it can run, and stdlib json with the same answers elsewhere.
+"""Read one JSON value with pydantic-core, under the rules igittigitt reads ``--set`` values by.
 
-orjson ships no free-threaded build, and importing a build without free-threading support turns the
-GIL back on; from Python 3.14 it is only an optional extra. So a free-threaded interpreter, or one
-without orjson installed, reads with the standard library, which here answers as orjson does on
-every input where the two differ by default (measured against orjson 3.13):
+pydantic-core parses in Rust and ships free-threaded wheels, so every interpreter, 3.14t and 3.15t
+included, reads with it. The rules are the answers orjson 3.13 gave, which earlier releases kept:
 
 - ``NaN``, ``Infinity`` and ``-Infinity`` are refused, anywhere in the value.
 - A number too large to be finite (``1e400``) is refused.
@@ -11,32 +9,29 @@ every input where the two differ by default (measured against orjson 3.13):
 - An integer outside ``-2**63 .. 2**64-1`` is read as a float.
 - A value nesting deeper than 1024 levels is refused.
 
-One difference remains: on Python 3.10 and 3.11 the stdlib parser stops at Python's recursion
-limit, about 1000 levels, so it refuses some values orjson reads. orjson is a required dependency
-there, so the stdlib reader runs on them only when orjson is missing.
+pydantic-core stops at about 200 levels, so a value nested deeper is read by the stdlib reader under
+the same rules. On Python 3.10 and 3.11 that parser stops at Python's recursion limit, about 1000
+levels, so there a value 1000 to 1024 levels deep is refused as nested too deep.
 
 Contents:
     * :class:`JsonValueError` - a refused value.
-    * :func:`read_json_value` - read one value with the reader this interpreter uses.
-    * :func:`read_with_stdlib` - the stdlib reader, also used directly by the parity tests.
-    * :func:`select_reader` - choose the reader.
+    * :func:`read_json_value` - read one value under the rules.
+    * :func:`read_with_pydantic_core` - the reader it uses.
+    * :func:`read_with_stdlib` - the reader for values nested past pydantic-core's limit, also
+      checked directly by the parity tests.
 """
 
 from __future__ import annotations
 
-import importlib
 import json
 import math
-import sysconfig
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import Final, cast
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from types import ModuleType
+import pydantic_core
 
-__all__ = ["JsonValueError", "read_json_value", "read_with_stdlib", "select_reader"]
+__all__ = ["JsonValueError", "read_json_value", "read_with_pydantic_core", "read_with_stdlib"]
 
-#: The integer range orjson reads as an int; outside it orjson reads a float.
+#: The integer range read as an int; outside it an integer is read as a float.
 _INT_MIN: Final[int] = -(2**63)
 _INT_MAX: Final[int] = 2**64 - 1
 
@@ -44,25 +39,19 @@ _INT_MAX: Final[int] = 2**64 - 1
 #: away from Python's 4300-digit conversion limit.
 _MAX_INT_TEXT: Final[int] = 20
 
-#: orjson refuses a value nesting deeper than this.
+#: A value nesting deeper than this is refused.
 _MAX_DEPTH: Final[int] = 1024
 
 
 class JsonValueError(ValueError):
-    """The text is not a JSON value orjson would accept."""
-
-
-class _OrjsonModule(Protocol):
-    """The part of the ``orjson`` module the reader uses."""
-
-    def loads(self, obj: str, /) -> object: ...
+    """The text is not a JSON value the rules accept."""
 
 
 def read_with_stdlib(text: str) -> object:
-    """Read *text* with stdlib json, refusing and converting exactly where orjson does.
+    """Read *text* with stdlib json under the rules above.
 
     Raises:
-        JsonValueError: For text orjson would refuse.
+        JsonValueError: For text the rules refuse.
 
     Examples:
         >>> read_with_stdlib('{"a": [1, true, null]}')
@@ -76,23 +65,23 @@ def read_with_stdlib(text: str) -> object:
     """
     try:
         value: object = json.loads(
-            text, parse_int=_orjson_int, parse_float=_finite_float, parse_constant=_refuse_constant
+            text, parse_int=_rule_int, parse_float=_finite_float, parse_constant=_refuse_constant
         )
     except RecursionError as error:
-        # Python 3.10/3.11 stop at the recursion limit, below orjson's depth limit; orjson is a
-        # required dependency there, so this reader only meets it when someone calls it directly.
+        # Python 3.10/3.11 parse recursively and stop at the recursion limit, about 1000 levels,
+        # below the 1024 the rules allow; raising the limit here would change it for the process.
         raise JsonValueError("the value nests too deep") from error
     except ValueError as error:  # json.JSONDecodeError and the refusals of the hooks below
         raise JsonValueError(str(error)) from error
-    _refuse_orjson_only(value)
+    _refuse_too_deep_or_surrogate(value)
     return value
 
 
-def _orjson_int(text: str) -> int | float:
-    """Read an integer literal as orjson does: an int inside the 64-bit range, else a float.
+def _rule_int(text: str) -> int | float:
+    """Read an integer literal under the rules: an int inside the 64-bit range, else a float.
 
     Examples:
-        >>> _orjson_int("18446744073709551615"), _orjson_int("-9223372036854775809")
+        >>> _rule_int("18446744073709551615"), _rule_int("-9223372036854775809")
         (18446744073709551615, -9.223372036854776e+18)
     """
     if len(text) > _MAX_INT_TEXT:
@@ -102,7 +91,7 @@ def _orjson_int(text: str) -> int | float:
 
 
 def _finite_float(text: str) -> float:
-    """Read a number literal as a float, refusing one too large to be finite, as orjson does."""
+    """Read a number literal as a float, refusing one too large to be finite."""
     number = float(text)
     if not math.isfinite(number):
         raise ValueError(f"number is infinity when parsed as double: {text[:32]}")
@@ -110,12 +99,12 @@ def _finite_float(text: str) -> float:
 
 
 def _refuse_constant(name: str) -> object:
-    """Refuse ``NaN``, ``Infinity`` and ``-Infinity``, which are not JSON and which orjson refuses."""
+    """Refuse ``NaN``, ``Infinity`` and ``-Infinity``, which are not JSON."""
     raise ValueError(f"{name} is not a JSON value")
 
 
-def _refuse_orjson_only(value: object) -> None:
-    """Refuse a parsed value nesting deeper than orjson allows, or holding a lone surrogate.
+def _refuse_too_deep_or_surrogate(value: object) -> None:
+    """Refuse a parsed value nesting deeper than the rules allow, or holding a lone surrogate.
 
     Walks with an explicit stack, since the value may nest past Python's recursion limit.
 
@@ -150,59 +139,97 @@ def _refuse_lone_surrogate(text: str) -> None:
         raise JsonValueError("the value holds a lone surrogate escape") from error
 
 
-def _import_orjson() -> ModuleType | None:
-    # By name, not an import statement: orjson is not installed on Python 3.14+ unless the
-    # "orjson" extra asks for it, and a static import would leave the type checker unable to
-    # resolve the module there.
-    try:
-        return importlib.import_module("orjson")
-    except ImportError:
-        return None
+#: How a pydantic-core parse error that stopped at its own nesting limit (about 200 levels) begins.
+_PYDANTIC_CORE_TOO_DEEP: Final[str] = "recursion limit exceeded"
 
 
-def select_reader(*, free_threaded: bool, import_orjson: Callable[[], ModuleType | None]) -> Callable[[str], object]:
-    """Return orjson's reader when it can run here, else :func:`read_with_stdlib`.
+def read_with_pydantic_core(text: str) -> object:
+    """Read *text* with pydantic-core under the rules above, handing deep values to the stdlib reader.
 
-    Args:
-        free_threaded: Whether the interpreter is a free-threaded build. orjson is never imported
-            there: it has no free-threaded build, and importing one would turn the GIL back on.
-        import_orjson: Returns the ``orjson`` module, or ``None`` when it is not installed.
+    pydantic-core refuses ``NaN``, ``Infinity`` and a lone surrogate escape itself
+    (``allow_inf_nan=False``) but reads ``1e400`` as infinity and an integer of any size exactly,
+    so the parsed value is walked for both afterwards. It stops at about 200 levels, below the
+    1024 the rules allow, so a value nested deeper is read by :func:`read_with_stdlib`.
+
+    Raises:
+        JsonValueError: For text the rules refuse.
 
     Examples:
-        >>> select_reader(free_threaded=True, import_orjson=lambda: None) is read_with_stdlib
-        True
+        >>> read_with_pydantic_core("18446744073709551616")
+        1.8446744073709552e+19
+        >>> read_with_pydantic_core("[1e400]")
+        Traceback (most recent call last):
+        ...
+        igittigitt.adapters.config.json_value.JsonValueError: number is infinity when parsed as double
     """
-    if free_threaded:
-        return read_with_stdlib
-    orjson = import_orjson()
-    if orjson is None:
-        return read_with_stdlib
-    module = cast("_OrjsonModule", orjson)
-
-    def read_with_orjson(text: str) -> object:
-        try:
-            return module.loads(text)
-        except ValueError as error:  # orjson.JSONDecodeError subclasses json.JSONDecodeError
-            raise JsonValueError(str(error)) from error
-
-    return read_with_orjson
+    try:
+        value: object = pydantic_core.from_json(text, allow_inf_nan=False)
+    except ValueError as error:
+        if str(error).startswith(_PYDANTIC_CORE_TOO_DEEP):
+            return read_with_stdlib(text)
+        raise JsonValueError(str(error)) from error
+    return _apply_number_rules(value)
 
 
-#: The reader this interpreter uses, chosen once at import.
-_READER: Final[Callable[[str], object]] = select_reader(
-    free_threaded=bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
-    import_orjson=_import_orjson,
-)
+def _apply_number_rules(value: object) -> object:
+    """Return *value* with an out-of-range integer as a float, refusing an infinite number.
+
+    Containers are changed in place and walked with an explicit stack.
+
+    Raises:
+        JsonValueError: For an infinite number.
+    """
+    if not _is_container(value):
+        return _number_rule(value)
+    pending: list[object] = [value]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            mapping = cast("dict[str, object]", node)
+            for key, item in list(mapping.items()):
+                mapping[key] = _visit(item, pending)
+        elif isinstance(node, list):
+            items = cast("list[object]", node)
+            for index, item in enumerate(items):
+                items[index] = _visit(item, pending)
+    return value
+
+
+def _is_container(value: object) -> bool:
+    # A predicate rather than an inline isinstance: narrowing an object to dict | list leaves their
+    # item types unknown, and the callers only route the value.
+    return isinstance(value, (dict, list))
+
+
+def _visit(item: object, pending: list[object]) -> object:
+    """Queue a container on *pending*, or return a scalar as :func:`_number_rule` reads it."""
+    if _is_container(item):
+        pending.append(item)
+        return item
+    return _number_rule(item)
+
+
+def _number_rule(value: object) -> object:
+    """Read one parsed scalar as the rules do.
+
+    Raises:
+        JsonValueError: For an infinite number.
+    """
+    if isinstance(value, float) and math.isinf(value):
+        raise JsonValueError("number is infinity when parsed as double")
+    if isinstance(value, int) and not isinstance(value, bool) and not _INT_MIN <= value <= _INT_MAX:
+        return float(value)
+    return value
 
 
 def read_json_value(text: str) -> object:
     """Read one JSON value with this interpreter's reader.
 
     Raises:
-        JsonValueError: For text orjson would refuse.
+        JsonValueError: For text the rules refuse.
 
     Examples:
         >>> read_json_value("[1, 2.5]")
         [1, 2.5]
     """
-    return _READER(text)
+    return read_with_pydantic_core(text)

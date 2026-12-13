@@ -8,6 +8,19 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.7.4] - 2026-12-13
+
+### Changed
+
+- `--set` values are read with pydantic-core (`pydantic_core.from_json`, through the existing
+  `pydantic` dependency) on every interpreter, free-threaded 3.14t and 3.15t included. orjson is
+  no longer a dependency and the `orjson` extra is gone: orjson ships no free-threaded build and
+  carries four unpatched advisories (PYSEC-2026-4403 to 4406). The answers stay those of earlier
+  releases: `NaN`, `Infinity`, `1e400` and a lone surrogate escape stay the string typed, an
+  integer outside the 64-bit range is read as a float, and a value nested deeper than 1024 levels
+  stays a string. A value nested deeper than pydantic-core's own limit (about 200 levels) is read
+  by the stdlib reader under the same rules.
+
 ## [2.7.3] - 2026-12-01
 
 ### Changed

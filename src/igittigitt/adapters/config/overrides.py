@@ -99,9 +99,9 @@ def parse_override(raw: str) -> ConfigOverride:
 def coerce_value(raw: str) -> CoercedValue:
     """Coerce a raw string value using JSON parsing with string fallback.
 
-    Reads the value as JSON first (booleans, numbers, null, arrays, objects), answering as
-    orjson does on every interpreter (see :mod:`.json_value`). Falls back to the raw string when
-    it is not a JSON value orjson accepts, so ``NaN`` and ``Infinity`` stay text.
+    Reads the value as JSON first (booleans, numbers, null, arrays, objects) under the rules of
+    :mod:`.json_value`, the same on every interpreter. Falls back to the raw string when it is
+    not a JSON value those rules accept, so ``NaN`` and ``Infinity`` stay text.
 
     Args:
         raw: Raw value string from CLI.

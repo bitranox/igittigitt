@@ -1,4 +1,4 @@
-"""The stdlib JSON reader answers as orjson does, so ``--set`` values coerce the same everywhere."""
+"""The pydantic-core and stdlib readers give the same answers, so ``--set`` values coerce alike."""
 
 from __future__ import annotations
 
@@ -10,13 +10,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from igittigitt.adapters.config.json_value import JsonValueError, read_with_stdlib, select_reader
+from igittigitt.adapters.config.json_value import JsonValueError, read_with_pydantic_core, read_with_stdlib
 from igittigitt.adapters.config.overrides import coerce_value
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# Every input where stdlib json and orjson differ by default, plus ordinary values and syntax
+# Every input where stdlib json, pydantic-core and orjson differ by default, plus ordinary values and syntax
 # errors as controls. Built as plain strings so the corpus is the same on every interpreter.
 _CORPUS: tuple[str, ...] = (
     "true",
@@ -101,19 +101,14 @@ def _same(left: tuple[str, object], right: tuple[str, object]) -> bool:
 
 @pytest.mark.os_agnostic
 @pytest.mark.parametrize("text", _CORPUS, ids=lambda text: text if len(text) <= 24 else f"{text[:12]}..len{len(text)}")
-def test_stdlib_reader_answers_as_orjson_does(text: str) -> None:
-    if sysconfig.get_config_var("Py_GIL_DISABLED"):
-        pytest.skip("importing orjson on a free-threaded build turns the GIL back on")
+def test_the_pydantic_core_reader_answers_as_the_stdlib_reader_does(text: str) -> None:
     if _nests_past_the_recursion_limit(text):
-        # Python 3.10/3.11 parse JSON recursively and stop near 1000 levels, below orjson's 1024.
-        # orjson is a required dependency there, so the stdlib reader never runs on them.
+        # Python 3.10/3.11 parse JSON recursively and stop near 1000 levels, below the 1024 the
+        # rules allow, so there the stdlib reader refuses these as nested too deep.
         pytest.skip("stdlib json on Python 3.10/3.11 stops at the recursion limit")
-    orjson = pytest.importorskip("orjson")
-    orjson_reader = select_reader(free_threaded=False, import_orjson=lambda: orjson)
-    assert orjson_reader is not read_with_stdlib
-    expected = _outcome(orjson_reader, text)
-    actual = _outcome(read_with_stdlib, text)
-    assert _same(actual, expected), f"stdlib {_describe(actual)} != orjson {_describe(expected)}"
+    expected = _outcome(read_with_stdlib, text)
+    actual = _outcome(read_with_pydantic_core, text)
+    assert _same(actual, expected), f"pydantic-core {_describe(actual)} != stdlib {_describe(expected)}"
 
 
 @pytest.mark.os_agnostic
@@ -132,22 +127,8 @@ def test_stdlib_reader_answers_as_orjson_does(text: str) -> None:
     ids=["nan", "infinity", "1e400", "lone-surrogate", "big-int", "too-deep", "int", "word"],
 )
 def test_coerce_value_keeps_the_released_answers(text: str, expected: object) -> None:
-    # Runs with the reader this interpreter really uses: orjson below Python 3.14, the stdlib
-    # reader from 3.14 and on every free-threaded build, so the CI matrix covers both.
+    # The answers earlier releases gave with orjson, which the rules keep.
     assert coerce_value(text) == expected
-
-
-@pytest.mark.os_agnostic
-def test_a_free_threaded_build_never_imports_orjson() -> None:
-    def must_not_be_called() -> None:
-        raise AssertionError("orjson was imported on a free-threaded build")
-
-    assert select_reader(free_threaded=True, import_orjson=must_not_be_called) is read_with_stdlib
-
-
-@pytest.mark.os_agnostic
-def test_a_missing_orjson_selects_the_stdlib_reader() -> None:
-    assert select_reader(free_threaded=False, import_orjson=lambda: None) is read_with_stdlib
 
 
 @pytest.mark.os_agnostic

@@ -1,4 +1,4 @@
-# BMK MAKEFILE 3.34.3
+# BMK MAKEFILE 3.40.0
 # do not alter this file - it might be overwritten on new versions of BMK
 # if You want to alter it, remove the first line # BMK MAKEFILE 1.0 - then it is a custom makefile and will not be overwritten
 # bmk Makefile - thin wrapper using `uv tool upgrade` for persistent bmk
@@ -188,7 +188,7 @@ endif
 # cooldown (below). The upgrade itself does not consult it: uv re-resolves the requirement
 # recorded in the receipt, which is itself a `bmk>=...`, so it always lands on the newest
 # release the cooldown admits and clears the floor anyway.
-BMK_MIN := 3.34.3
+BMK_MIN := 3.40.0
 
 # Absent env, missing check, or damaged env - all three mean "do not upgrade, rebuild".
 # `test -x` keeps a fresh machine quiet: there is no interpreter to run yet.
@@ -278,9 +278,9 @@ _ensure_bmk:
 # instead of: make push ARGS="fix login bug"
 
 # All targets that accept trailing arguments
-_BMK_TARGETS := test t test-all test-human th testintegration testi ti testintegration-human tih \
+_BMK_TARGETS := test t test-all test-windows test-human th testintegration testi ti testintegration-human tih \
 	codecov coverage cov \
-	build bld clean cln cl clean-all run ensure \
+	build bld build-exe clean cln cl clean-all run ensure \
 	bump-major bump-minor bump-patch bump \
 	commit c push psh p release rel r ship sh \
 	dependencies deps d dependencies-update \
@@ -309,6 +309,10 @@ t: _ensure_bmk
 test-all: _ensure_bmk  ## Run pytest + pyright on every declared Python version (matrix)
 	$(BMK) test-all $(ARGS)
 
+.PHONY: test-windows
+test-windows: _ensure_bmk  ## Run the pytest suite on the [windows] host, reading the share (FRESH=1: rebuild its venv)
+	$(BMK) test-windows $(if $(FRESH),--fresh) $(ARGS)
+
 .PHONY: test-human th
 test-human: _ensure_bmk  ## Run test suite with human-readable output [alias: th]
 	$(BMK) test --human $(ARGS)
@@ -336,6 +340,10 @@ coverage cov: _ensure_bmk
 # ──────────────────────────────────────────────────────────────
 # Build & Clean
 # ──────────────────────────────────────────────────────────────
+
+.PHONY: build-exe
+build-exe: _ensure_bmk  ## Compile onefile executables with Nuitka (TARGET=linux-x86_64-debian: only those targets)
+	$(BMK) build-exe $(foreach t,$(TARGET),--target $(t)) $(ARGS)
 
 .PHONY: build bld
 build: _ensure_bmk  ## Build wheel and sdist artifacts [alias: bld]
@@ -416,10 +424,10 @@ rel r: _ensure_bmk
 	$(BMK) release $(ARGS)
 
 # ship stays UNQUOTED although it does take a commit message, because unlike commit/push it
-# also takes options (--ci-workflow, --release-workflow); one quoted word would swallow them.
+# also takes options (--ci, --ci-workflow, --release-workflow); one quoted word would swallow them.
 # So give ship its message via MSG="..." (the env channel) and keep ARGS for its flags.
 .PHONY: ship sh
-ship: _ensure_bmk  ## Push, wait for CI, release, wait for release CI (CI-gated) [alias: sh]
+ship: _ensure_bmk  ## Push, release, wait for the tag-triggered release workflow (ARGS=--ci: dispatch CI first) [alias: sh]
 	$(BMK) ship $(ARGS)
 sh: _ensure_bmk
 	$(BMK) ship $(ARGS)
