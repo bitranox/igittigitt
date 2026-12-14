@@ -14,6 +14,15 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
   `/` is never matched, so `[d/]` matches `d` and `[!/]` any one character. wcmatch read the `[`
   of such a bracket as a literal character, so these patterns matched nothing, and `[/]` matched
   a path named `[/]`, which git never ignores.
+- A bracket with a reversed range matches its first character, as in git: `[-c-a]` matches `-`
+  and `c`. wcmatch dropped the whole range, so `c` was not matched.
+- A bracket holding an escaped backslash (`[!\\]`, `[a\\]`) matches as in git. A literal kept
+  for speed was taken from the text after the backslash, so on POSIX `[!\\]` matched no path.
+- On Windows an escaped backslash (`\\`) is a literal backslash, as in git for Windows, not a
+  path separator: `a\\b` matches no path (it matched `a/b`), and `[!\\]` and `[c\\]x` match `x`
+  and `cx` (they matched nothing).
+- Only one trailing `/` is taken off a pattern, as in git: a line ending in `\/` (`foo\/`) or in
+  two slashes (`foo//`) matches no path. Both ignored `foo` and everything in it.
 
 ## [2.7.5] - 2026-12-13
 

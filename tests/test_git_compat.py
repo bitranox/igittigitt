@@ -164,6 +164,28 @@ SCENARIOS: dict[str, tuple[dict[str, str], list[str]]] = {
         {"sub/.gitignore": "[!a/]\n![!/]/keep\n[+-/]\n"},
         ["sub/a", "sub/c", "sub/b/keep", "sub/b/f", "sub/+", "sub/-", "sub/ab"],
     ),
+    # an escaped backslash in a bracket is a literal backslash, and the text after the bracket
+    # stays part of it
+    "backslash_in_char_class": (
+        {"one/.gitignore": "[!\\\\]\n", "two/.gitignore": "[\\\\b]x\n"},
+        ["one/a", "one/\\", "one/ab", "two/bx", "two/\\x", "two/cx"],
+    ),
+    # a reversed range matches nothing, but its first character was already listed on its own
+    "reversed_range_in_char_class": (
+        {".gitignore": "[-c-a]\nx[z-a]y\n"},
+        ["-", "c", "b", "a", "xzy", "xay", "xy"],
+    ),
+    # git drops one trailing "/"; a line that then still ends in "/" or in a lone backslash
+    # matches nothing, while an escaped backslash before the "/" names a directory "f\"
+    "trailing_slash_after_slash_or_backslash": (
+        {
+            ".gitignore": "d//\ne\\/\nf\\\\/\n",
+            "s/.gitignore": "*//\n",
+            "t/.gitignore": "**//\n",
+            "u/.gitignore": "a/**//\n",
+        },
+        ["d/x", "e/y", "f\\/z", "f/q", "s/g/h", "t/g/h", "u/a/b/c"],
+    ),
     "glob_characters_in_directory_names": (
         {"a[1]/.gitignore": "*.log\n", "b?c/.gitignore": "x\n"},
         ["a[1]/a.log", "a[1]/b.txt", "a1/a.log", "b?c/x", "bzc/x"],
@@ -342,6 +364,45 @@ def test_matches_git_fuzz(seed: int, tmp_path: Path) -> None:
     gitignore = "\n".join(_random_pattern(rng) for _ in range(n_rules)) + "\n"
     files = sorted({_random_relpath(rng) for _ in range(rng.randint(3, 12))})
     _assert_matches_git(tmp_path, {".gitignore": gitignore}, files)
+
+
+# --- bracket expressions, fuzzed against git -----------------------------------
+
+# Pieces git's wildmatch reads specially inside a bracket: a leading "]" or "-", escapes, ranges
+# (reversed ones and ones spanning "/" too), "[:class:]", and "/" itself, which a bracket never
+# matches. Each pattern gets its own directory, so one git call checks all of them.
+_BRACKET_TOKENS = [
+    "a", "d", "x", "-", "+", ".", "0", "]", "[", "!", "^", ":", "/", "/", "\\/",
+    "\\a", "\\]", "\\-", "\\[", "\\\\", "a-c", "+-/", ".-0", "/-a", "c-a", "--/", "\\/-a",
+    "[:alpha:]", "[:digit:]", "[:alpha]",
+]  # fmt: skip
+_BRACKET_NAMES = ["a", "b", "c", "d", "x", "-", "+", ".", "0", "]", "[", "!", "^", ":", "\\"]
+
+
+def _random_bracket_pattern(rng: random.Random) -> str:
+    body = "".join(rng.choice(_BRACKET_TOKENS) for _ in range(rng.randint(1, 4)))
+    bracket = "[" + rng.choice(["", "", "!", "^"]) + body + "]"
+    return rng.choice(["", "", "d/", "/", "*", "**/"]) + bracket + rng.choice(["", "", "/f", "*", "x", "/"])
+
+
+@pytest.mark.os_posix
+@pytest.mark.parametrize("seed", range(8))
+def test_bracket_expressions_match_git_fuzz(seed: int, tmp_path: Path) -> None:
+    rng = random.Random(seed)
+    gitignores: dict[str, str] = {}
+    files: list[str] = []
+    for index in range(30):
+        gitignores[f"t{index}/.gitignore"] = _random_bracket_pattern(rng) + "\n"
+        for name in _BRACKET_NAMES:
+            files += [f"t{index}/{name}", f"t{index}/p/{name}/f", f"t{index}/d/{name}", f"t{index}/{name}x"]
+    _assert_matches_git(tmp_path, gitignores, files)
+
+
+def test_an_escaped_backslash_matches_like_git_on_every_os(tmp_path: Path) -> None:
+    # git, git for Windows included, reads "\\" as a literal backslash; wcmatch on Windows reads
+    # it as a path separator. The names here are legal on every OS, so this runs on Windows too.
+    gitignore = "[!\\\\]\na\\\\b\n[c\\\\]x\n"
+    _assert_matches_git(tmp_path, {".gitignore": gitignore}, ["x", "yy", "a/b", "cx", "dx"])
 
 
 # --- nested .gitignore files in hidden and glob-named directories -------------

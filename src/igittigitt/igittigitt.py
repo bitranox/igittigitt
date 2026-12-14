@@ -418,6 +418,9 @@ def _required_literal(pattern_glob: str) -> str:
     ('.py', 'x64')
     >>> _required_literal("*")
     ''
+    >>> # an escaped backslash inside a set that is not parsed is part of that set
+    >>> _required_literal("/base/**/[!\\\\\\\\]"), _required_literal("/base/**/x[a\\\\\\\\]yz")
+    ('base', 'x')
     """
     last = ""
     run: list[str] = []
@@ -426,10 +429,15 @@ def _required_literal(pattern_glob: str) -> str:
     while position < len(pattern_glob):
         char = pattern_glob[position]
         escaped = char == "\\" and position + 1 < len(pattern_glob)
-        # wcmatch reads an escaped backslash as a separator on Windows, so it ends the run too
-        if char == "/" or (escaped and pattern_glob[position + 1] in "/\\"):
+        if char == "/" or (escaped and pattern_glob[position + 1] == "/"):
             last, run, hidden = "".join(run) or last, [], False
             position += 2 if escaped else 1
+        elif escaped and pattern_glob[position + 1] == "\\":
+            # A separator to wcmatch on Windows, a literal backslash elsewhere: it ends the run on
+            # both. It does not end a set that is not parsed, where it is one of the set's members
+            # on POSIX; staying hidden only gives up a literal, which never costs a match.
+            last, run = "".join(run) or last, []
+            position += 2
         elif hidden:
             position += 1
         elif escaped:
@@ -1328,12 +1336,18 @@ def get_rules_from_git_pattern(
     else:
         match_file = False
 
-    git_pattern = git_pattern.rstrip("/")
+    # As git (dir.c): exactly one trailing "/" is dropped. A pattern that then ends in a lone
+    # backslash ("d\/") matches no path; one that still ends in "/" ("d//") matches none either,
+    # since no path it is compared with ends in "/".
+    if git_pattern.endswith("/"):
+        git_pattern = git_pattern[:-1]
+        if ends_in_lone_backslash(git_pattern):
+            return list()
     match_anchored = get_match_anchored(git_pattern)
-    without_slash_in_brackets = drop_slash_from_brackets(git_pattern)
-    if without_slash_in_brackets is None:
+    brackets_as_git_reads_them = rewrite_brackets_like_git(git_pattern)
+    if brackets_as_git_reads_them is None:
         return list()
-    git_pattern = collapse_asterisk_runs(without_slash_in_brackets.lstrip("/"))
+    git_pattern = collapse_asterisk_runs(brackets_as_git_reads_them.lstrip("/"))
 
     if git_pattern.startswith("**/"):
         match_anchored = False
@@ -1363,14 +1377,33 @@ def get_rules_from_git_pattern(
     return l_ignore_rules
 
 
-def _bracket_items(git_pattern: str, start: int) -> "tuple[bool, list[tuple[str, str]], int] | None":
+@dataclass(frozen=True, slots=True)
+class _Bracket:
+    """A bracket expression as git's wildmatch reads it.
+
+    An item is ``(low, high)`` for a character or a range, or ``("[:", text)`` for a character
+    class such as ``[:alpha:]``. ``close`` is the index of the closing ``]``.
+    """
+
+    negated: bool
+    items: tuple[tuple[str, str], ...]
+    close: int
+    has_reversed_range: bool
+
+
+def _bracket_items(git_pattern: str, start: int) -> _Bracket | None:
     """
     Read the bracket expression opening at *start* the way git's wildmatch does.
 
-    Returns whether it is negated, its items and the index of its closing ``]``, or ``None``
-    when it is not closed. An item is ``(low, high)`` for a character or a range, or
-    ``("[:", text)`` for a character class such as ``[:alpha:]``. A reversed range matches
-    nothing in git, so only its first character is kept.
+    Returns ``None`` when it is not closed. A reversed range (``c-a``) matches nothing in git,
+    but git has already compared its first character on its own, so only that one is kept.
+
+    >>> _bracket_items('[-c-a]', 0)
+    _Bracket(negated=False, items=(('-', '-'), ('c', 'c')), close=5, has_reversed_range=True)
+    >>> _bracket_items('[!]a-c]', 0)
+    _Bracket(negated=True, items=((']', ']'), ('a', 'c')), close=6, has_reversed_range=False)
+    >>> _bracket_items('[abc', 0) is None
+    True
     """
     index = start + 1
     negated = index < len(git_pattern) and git_pattern[index] in "!^"
@@ -1378,10 +1411,11 @@ def _bracket_items(git_pattern: str, start: int) -> "tuple[bool, list[tuple[str,
     items: list[tuple[str, str]] = list()
     previous: str | None = None
     first = True
+    has_reversed_range = False
     while index < len(git_pattern):
         char = git_pattern[index]
         if char == "]" and not first:
-            return negated, items, index
+            return _Bracket(negated, tuple(items), index, has_reversed_range)
         first = False
         class_end = _class_end(git_pattern, index)
         if class_end is not None:
@@ -1392,6 +1426,8 @@ def _bracket_items(git_pattern: str, start: int) -> "tuple[bool, list[tuple[str,
             high, index = _bracket_char(git_pattern, index + 1)
             if previous <= high:
                 items[-1] = (previous, high)
+            else:
+                has_reversed_range = True
             previous = None
         else:
             previous, index = _bracket_char(git_pattern, index)
@@ -1400,7 +1436,7 @@ def _bracket_items(git_pattern: str, start: int) -> "tuple[bool, list[tuple[str,
     return None
 
 
-def _bracket_char(git_pattern: str, index: int) -> "tuple[str, int]":
+def _bracket_char(git_pattern: str, index: int) -> tuple[str, int]:
     """The character at *index*, read past a backslash, and the index it ends at."""
     if git_pattern[index] == "\\" and index + 1 < len(git_pattern):
         return git_pattern[index + 1], index + 1
@@ -1417,21 +1453,25 @@ def _class_end(git_pattern: str, index: int) -> int | None:
     return None
 
 
-def _without_slash(items: "list[tuple[str, str]]") -> "list[tuple[str, str]]":
-    """Remove ``/`` from bracket items, splitting a range that spans it."""
+def _without_char(items: tuple[tuple[str, str], ...], char: str) -> tuple[tuple[str, str], ...]:
+    """Remove *char* from bracket items, splitting a range that spans it.
+
+    >>> _without_char((('+', '0'), ('d', 'd'), ('/', '/')), '/')
+    (('+', '.'), ('0', '0'), ('d', 'd'))
+    """
     kept: list[tuple[str, str]] = list()
     for low, high in items:
-        if low == "[:" or not low <= "/" <= high:
+        if low == "[:" or not low <= char <= high:
             kept.append((low, high))
             continue
-        if low < "/":
-            kept.append((low, "."))
-        if high > "/":
-            kept.append(("0", high))
-    return kept
+        if low < char:
+            kept.append((low, chr(ord(char) - 1)))
+        if high > char:
+            kept.append((chr(ord(char) + 1), high))
+    return tuple(kept)
 
 
-def _bracket_text(negated: bool, items: "list[tuple[str, str]]") -> str:
+def _bracket_text(negated: bool, items: tuple[tuple[str, str], ...]) -> str:
     """Write bracket items for wcmatch, escaping the characters it reads specially."""
 
     def escaped(char: str) -> str:
@@ -1446,30 +1486,63 @@ def _bracket_text(negated: bool, items: "list[tuple[str, str]]") -> str:
     return "[" + ("!" if negated else "") + body + "]"
 
 
-def drop_slash_from_brackets(git_pattern: str) -> str | None:
+def _bracket_for_wcmatch(bracket: _Bracket, text: str, *, windows: bool) -> str | None:
+    """The bracket written so wcmatch reads it as git does, *text* when it needs no rewrite.
+
+    Returns ``None`` when the bracket is left with nothing to match.
     """
-    Write bracket expressions that list a ``/`` again without it.
+    lists_slash = "/" in text
+    lists_backslash = windows and any(low != "[:" and "\\" in (low, high) for low, high in bracket.items)
+    if not (lists_slash or lists_backslash or bracket.has_reversed_range):
+        return text
+    items = _without_char(bracket.items, "/")
+    if windows:
+        items = _without_char(items, "\\")
+    if not items and not bracket.negated:
+        return None
+    return _bracket_text(bracket.negated, items)
 
-    git matches paths with ``WM_PATHNAME``, so a bracket expression never matches ``/``: ``[d/]``
-    matches ``d`` and ``[!/]`` any one character. wcmatch reads a ``[`` whose ``]`` comes after
-    a ``/`` as a literal ``[``, so such a bracket is written without the ``/``. Returns ``None``
-    when a bracket is left with nothing to match (``[/]``): git then matches no path with the
-    pattern. Brackets without a ``/`` are kept as written.
 
-    >>> drop_slash_from_brackets('[d/]')
+def rewrite_brackets_like_git(git_pattern: str, *, windows: bool = _WINDOWS_PATHS) -> str | None:
+    """
+    Rewrite what wcmatch would read differently from git; everything else is kept as written.
+
+    - A bracket that lists a ``/``. git matches paths with ``WM_PATHNAME``, so a bracket never
+      matches ``/``: ``[d/]`` matches ``d`` and ``[!/]`` any one character. wcmatch reads a ``[``
+      whose ``]`` comes after a ``/`` as a literal ``[``, so the bracket is written without the
+      ``/``.
+    - A bracket with a reversed range (``[-c-a]``). git matches its first character, which it
+      compared on its own before it saw the ``-``; wcmatch drops the whole range.
+    - On Windows, an escaped backslash (``\\\\``). git, git for Windows included, reads it as a
+      literal backslash; wcmatch on Windows reads it as a path separator. No Windows path holds a
+      backslash in a name, so it is dropped from a bracket, and a pattern that has one outside
+      a bracket matches no path.
+
+    Returns ``None`` when the pattern can match no path, such as one with a bracket left with
+    nothing to match (``[/]``).
+
+    >>> rewrite_brackets_like_git('[d/]')
     '[d]'
-    >>> drop_slash_from_brackets('d/[!/]')
+    >>> rewrite_brackets_like_git('d/[!/]')
     'd/?'
-    >>> drop_slash_from_brackets('[x/[!a-e]')
+    >>> rewrite_brackets_like_git('[x/[!a-e]')
     '[x\\\\[\\\\!a-e]'
-    >>> drop_slash_from_brackets('[+-/]')
+    >>> rewrite_brackets_like_git('[+-/]')
     '[+-.]'
-    >>> drop_slash_from_brackets('[[:alpha:]\\\\/]')
+    >>> rewrite_brackets_like_git('[[:alpha:]\\\\/]')
     '[[:alpha:]]'
-    >>> drop_slash_from_brackets('a[/]b') is None
+    >>> rewrite_brackets_like_git('a[/]b') is None
     True
-    >>> drop_slash_from_brackets('[a-f]/\\\\[d/]')
+    >>> rewrite_brackets_like_git('[a-f]/\\\\[d/]')
     '[a-f]/\\\\[d/]'
+    >>> rewrite_brackets_like_git('[-c-a]'), rewrite_brackets_like_git('x[z-a]y')
+    ('[\\\\-c]', 'x[z]y')
+    >>> rewrite_brackets_like_git('[!\\\\\\\\]', windows=False), rewrite_brackets_like_git('[!\\\\\\\\]', windows=True)
+    ('[!\\\\\\\\]', '?')
+    >>> rewrite_brackets_like_git('[c\\\\\\\\]x', windows=True)
+    '[c]x'
+    >>> rewrite_brackets_like_git('a\\\\\\\\b', windows=False), rewrite_brackets_like_git('a\\\\\\\\b', windows=True)
+    ('a\\\\\\\\b', None)
     """
     parts: list[str] = list()
     done = 0
@@ -1477,23 +1550,23 @@ def drop_slash_from_brackets(git_pattern: str) -> str | None:
     while index < len(git_pattern):
         char = git_pattern[index]
         if char == "\\":
+            if windows and git_pattern[index + 1 : index + 2] == "\\":
+                return None
             index += 2
             continue
-        if char != "[":
+        bracket = _bracket_items(git_pattern, index) if char == "[" else None
+        if bracket is None:
+            if char == "[":
+                break
             index += 1
             continue
-        bracket = _bracket_items(git_pattern, index)
-        if bracket is None:
-            break
-        negated, items, close = bracket
-        if "/" in git_pattern[index:close]:
-            items = _without_slash(items)
-            if not items and not negated:
-                return None
-            parts.append(git_pattern[done:index])
-            parts.append(_bracket_text(negated, items))
-            done = close + 1
-        index = close + 1
+        text = git_pattern[index : bracket.close + 1]
+        rewritten = _bracket_for_wcmatch(bracket, text, windows=windows)
+        if rewritten is None:
+            return None
+        parts.append(git_pattern[done:index])
+        parts.append(rewritten)
+        done = index = bracket.close + 1
     parts.append(git_pattern[done:])
     return "".join(parts)
 
