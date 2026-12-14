@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.7.6] - 2026-12-14
+
 ### Fixed
 
 - A bracket expression that lists a `/` (`[d/]`, `src/[!/]`, `[a-c/]x`) matches as in git: the
