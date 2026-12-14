@@ -681,9 +681,13 @@ jobs:
         run: uv build
       - name: pipx install from wheel
         run: |
+          # pipx 1.19.3+ refuses a PIPX_HOME that another account can change, and the runner's
+          # /opt/pipx is shared, so pipx gets directories the runner user owns.
+          export PIPX_HOME="$RUNNER_TEMP/pipx-home"
+          export PIPX_BIN_DIR="$RUNNER_TEMP/pipx-bin"
+          mkdir -p -m 700 "$PIPX_HOME" "$PIPX_BIN_DIR"
+          export PATH="$PIPX_BIN_DIR:$PATH"
           uv pip install --system pipx
-          pipx ensurepath
-          export PATH="$HOME/.local/bin:$PATH"
           pipx install dist/*.whl
           "$CLI_BIN" --version
 
