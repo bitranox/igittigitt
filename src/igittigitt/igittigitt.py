@@ -1338,10 +1338,12 @@ def get_rules_from_git_pattern(
 
     # As git (dir.c): exactly one trailing "/" is dropped. A pattern that then ends in a lone
     # backslash ("d\/") matches no path; one that still ends in "/" ("d//") matches none either,
-    # since no path it is compared with ends in "/".
+    # since no path it is compared with ends in "/". That second case is refused here rather than
+    # left to the glob: wcmatch 11.1 (the release Python 3.10 resolves) matches "**/" against
+    # directories, while wcmatch 13 matches nothing.
     if git_pattern.endswith("/"):
         git_pattern = git_pattern[:-1]
-        if ends_in_lone_backslash(git_pattern):
+        if git_pattern.endswith("/") or ends_in_lone_backslash(git_pattern):
             return list()
     match_anchored = get_match_anchored(git_pattern)
     brackets_as_git_reads_them = rewrite_brackets_like_git(git_pattern)
