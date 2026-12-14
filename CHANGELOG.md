@@ -24,6 +24,12 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 - Only one trailing `/` is taken off a pattern, as in git: a line ending in `\/` (`foo\/`) or in
   two slashes (`foo//`) matches no path. Both ignored `foo` and everything in it.
 
+### Documentation
+
+- The README's git compatibility table covers bracket expressions and lines ending in `\/`
+  (nineteen cases), and shows in red each answer of pathspec or gitignore_parser that differs
+  from git. The PyPI page shows those answers in bold, since PyPI does not render the colour.
+
 ## [2.7.5] - 2026-12-13
 
 ### Fixed

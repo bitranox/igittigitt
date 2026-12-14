@@ -44,9 +44,12 @@ Both figures come from streaming 105k and 422k paths through one 810-line `.giti
 3.13, where every backend ignored exactly what igittigitt ignored; pathspec still differs from
 git in edge cases: after `build/` and
 `!build/keep.txt` git keeps `build/keep.txt` ignored (a file under an excluded directory cannot
-be re-included) while pathspec re-includes it, and `x/***/y` matches only `x/a/y` in pathspec but
-also `x/y` and `x/a/b/y` in git. It keeps only the files that match (`match_files`), or drops
-them with `negate=True`, but it reads no `.gitignore` files
+be re-included) while pathspec re-includes it, `x/***/y` matches only `x/a/y` in pathspec but
+also `x/y` and `x/a/b/y` in git, a bracket that lists a `/` (`[d/]`, `src/[!/]`) matches nothing
+in pathspec while git matches its other characters (`[d/]` matches the directory `d`, so `d/f`
+is ignored; `src/[!/]` matches `src/a`), and pathspec raises an error
+on reading `[-c-a]` (git matches `-` and `c`) or a line ending in `\/`. It keeps only the files
+that match (`match_files`), or drops them with `negate=True`, but it reads no `.gitignore` files
 itself, so nested per-directory files are yours to assemble, and it has no directory-aware
 include mode. So for one `.gitignore` over a stream of files, `pathspec` with `re2` or `hyperscan`
 is the faster choice; use igittigitt when results must match git exactly, when nested `.gitignore`
@@ -156,7 +159,11 @@ Git cuts only the final run of UNESCAPED spaces; a backslash escapes the charact
 start of a line: leading spaces belong to the pattern, and only a `#` in the first column starts a
 comment (`\#` matches a literal leading `#`), so an indented `  !keep.log` is a pattern for that
 name, not a negation. A blank line and a line ending in a backslash that escapes nothing match no
-path. `pattern_original` and `check -v` show the line with its trailing spaces cut, as git does.
+path; so does a line ending in `\/`, since git takes one trailing `/` off and leaves a lone
+backslash. On Windows `\\` is a literal backslash too, as in git for Windows, not a path
+separator: no Windows name holds one, so there `\\` outside a bracket makes the rule match no
+path, while a `\\` inside a bracket adds no character to it (`[c\\]x` matches only `cx`).
+`pattern_original` and `check -v` show the line with its trailing spaces cut, as git does.
 
 - To load rules from a file, call `parse_rule_file` (or `parse_rule_files`) rather than reading
   its lines yourself: like git, both end a line only at `\n`, drop one `\r` before it, and skip
@@ -166,8 +173,8 @@ path. `pattern_original` and `check -v` show the line with its trailing spaces c
   trailing spaces: never `.strip()` it first, but do remove the whole line ending you read along
   with it (`\r\n` or `\n`) and a byte order mark on the first line, since a `\r` or BOM left on
   the line becomes part of the pattern.
-- The names below are POSIX names; Windows allows no trailing space, tab or backslash in a file
-  name.
+- The names below are POSIX names; Windows allows no backslash or tab anywhere in a file name,
+  and no trailing space.
 
 ```python
 # each comment says what that one rule matches on its own
@@ -180,6 +187,7 @@ parser.add_rule("  *.log", base_path=base)  # "  x.log", never plain "x.log"
 parser.add_rule("  # note", base_path=base)  # a pattern, not a comment: matches "  # note"
 parser.add_rule(r"\#hash", base_path=base)  # "#hash"
 parser.add_rule("lone\\", base_path=base)  # ends in one unpaired backslash: matches nothing
+parser.add_rule(r"lone\/", base_path=base)  # one "/" is cut, leaving "lone\": matches nothing
 ```
 
 ### Copy a tree, skipping ignored files

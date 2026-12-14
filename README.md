@@ -24,7 +24,9 @@ whether a path is ignored, or use it directly as the `ignore=` callback of
   **negations** (`!pattern`), the rule that a file cannot be re-included when a parent
   directory is excluded, per-directory `.gitignore` precedence, anchors, trailing-slash
   (directory-only), `**` (a segment of three or more asterisks such as `***/build` counts
-  as `**` too, as in git), `*`, `?` and `[...]` character classes. Compatibility is
+  as `**` too, as in git), `*`, `?` and `[...]` character classes (ranges, `!`/`^`
+  negation, `[:alpha:]`-style classes, and a `/` listed in a bracket, which git never
+  matches). Compatibility is
   proven by a differential test suite that compares igittigitt against real `git
   check-ignore` on hundreds of generated cases. *(This fixes the negation and
   nested-precedence limitations of older releases.)*
@@ -49,8 +51,10 @@ whether a path is ignored, or use it directly as the `ignore=` callback of
 
 How igittigitt compares with the two other Python libraries for `.gitignore` matching,
 [`pathspec`](https://pypi.org/project/pathspec/) and
-[`gitignore_parser`](https://pypi.org/project/gitignore-parser/). Measured in November 2026 with
-igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13.
+[`gitignore_parser`](https://pypi.org/project/gitignore-parser/). The features and speed were
+measured in November 2026 with igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13; git
+compatibility in December 2026 with igittigitt 2.7.6 and the same pathspec and gitignore_parser
+versions.
 
 ### Features
 
@@ -64,24 +68,41 @@ igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13.
 
 ### Git compatibility
 
-Checked against `git check-ignore --no-index` on thirteen cases chosen to probe known differences
-(excluded parent directories, `***`, a plain directory name, and whether a path counts as a
-directory: git takes a path as a directory when it ends in `/` or is a directory on disk, never a
-symlink to one). igittigitt matched git in all thirteen. The cases where another library differs:
+Checked against `git check-ignore --no-index` on Linux, on nineteen cases (37 paths) chosen to
+probe known differences: excluded parent directories, `***`, a plain directory name, whether a path
+counts as a directory (git takes a path as a directory when it ends in `/` or is a directory on
+disk, never a symlink to one), bracket expressions (`[...]`) that list a `/` or hold a reversed
+range, and lines ending in `\/`. igittigitt matched git on every path. The cases where another
+library differs, with each answer that differs from git in red:
 
-| Rules                           | Path                             | git         | igittigitt  | pathspec    | gitignore_parser |
-|---------------------------------|----------------------------------|-------------|-------------|-------------|------------------|
-| `.venv`                         | `.venv/Lib/site-packages/m.py`   | ignored     | ignored     | ignored     | not ignored      |
-| `x/***/y`                       | `x/y`, `x/a/b/y`                 | ignored     | ignored     | not ignored | ignored          |
-| `build/` then `!build/keep.txt` | `build/keep.txt`                 | ignored     | ignored     | not ignored | not ignored      |
-| `/a/` then `!/a/b/`             | `a/b/c.txt`                      | ignored     | ignored     | not ignored | ignored          |
-| `build/`                        | `build`, a directory on disk     | ignored     | ignored     | not ignored | ignored          |
-| `logs/`                         | `logs`, a file on disk           | not ignored | not ignored | not ignored | ignored          |
-| `gone/`                         | `gone`, not on disk              | not ignored | not ignored | not ignored | ignored          |
-| `link/`                         | `link`, a symlink to a directory | not ignored | not ignored | not ignored | ignored          |
+| Rules                           | Path                                 | git         | igittigitt  | pathspec                            | gitignore_parser                    |
+|---------------------------------|--------------------------------------|-------------|-------------|-------------------------------------|-------------------------------------|
+| `.venv`                         | `.venv/Lib/site-packages/m.py`       | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+| `x/***/y`                       | `x/y`, `x/a/b/y`                     | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+| `build/` then `!build/keep.txt` | `build/keep.txt`                     | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+| `/a/` then `!/a/b/`             | `a/b/c.txt`                          | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+| `build/`                        | `build`, a directory on disk         | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+| `logs/`                         | `logs`, a file on disk               | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| `gone/`                         | `gone`, not on disk                  | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| `link/`                         | `link`, a symlink to a directory     | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| `[d/]`                          | `d/f`                                | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+| `src/[!/]`                      | `src/a`                              | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{error}}$       |
+| `lib/[a-c/]x`                   | `lib/bx`                             | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+| `[/]`                           | `[/]`, a file `]` in a directory `[` | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{error}}$       |
+| `[-c-a]`                        | `c`                                  | ignored     | ignored     | $\color{red}{\textsf{error}}$       | $\color{red}{\textsf{error}}$       |
+| `foo\/`                         | `foo`, a directory on disk           | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not ignored                         |
 
 The `build/keep.txt` and `a/b/c.txt` rows are git's rule that a file cannot be re-included when
-a parent directory is excluded.
+a parent directory is excluded. A bracket expression never matches `/` in git, but its other
+characters still do, and the `/` in it still anchors the pattern: `[d/]` matches `d` at the top,
+and `[!/]` any one character. In `[-c-a]` the range `c-a` is reversed and matches nothing, but git
+has already compared `c` on its own, so the bracket matches `-` and `c`. git takes one trailing
+`/` off a line, which leaves `foo\` ending in a backslash that escapes nothing, so it matches no
+path.
+
+*error* means the library raises an exception: pathspec when it reads the rules `[-c-a]` and
+`foo\/`, gitignore_parser when it reads `[/]` and when it matches a path against `src/[!/]` or
+`[-c-a]`.
 
 ### Speed and memory
 
@@ -234,8 +255,13 @@ a backslash escapes the character after it, so `\ ` keeps a space and `\\` is a 
 backslash. Tabs are never cut, and nothing is cut at the start of a line: leading spaces are part
 of the pattern, and only a `#` in the first column starts a comment, so an indented `  !keep.log`
 is a pattern for a file of that name, not a negation. A blank or spaces-only line, and a line
-ending in a backslash that escapes nothing (`lone\`), match no path. `pattern_original` and
-`check -v` show the line with its trailing spaces cut, as `git check-ignore -v` does.
+ending in a backslash that escapes nothing (`lone\`), match no path. So does a line ending in
+`\/` (`lone\/`): as in git, one trailing `/` is taken off, which leaves a lone backslash. On
+Windows `\\` is a literal backslash too, as in git for Windows, not a path separator; no Windows
+file name holds one, so there a pattern with `\\` outside a bracket matches no path, while a
+`\\` inside a bracket adds no character to it (`[c\\]x` matches only `cx`).
+`pattern_original` and `check -v` show the line with its trailing spaces cut, as
+`git check-ignore -v` does.
 
 ```python
 import igittigitt
@@ -278,8 +304,8 @@ cut of trailing spaces, so never `.strip()` a line before passing it, but do dro
 ending you read with it (`\r\n` or `\n`) and a byte order mark on the first line: a `\r` or BOM
 left on the line becomes part of the pattern. To load a rule file, call `parse_rule_file` instead
 of reading it yourself; like git, it ends a line only at `\n`, drops one `\r` before it, and skips
-a leading UTF-8 byte order mark. The names in this example are POSIX file names; Windows does not
-allow a trailing space, a tab or a backslash in a file name.
+a leading UTF-8 byte order mark. The names in this example are POSIX file names; Windows allows no
+backslash or tab anywhere in a file name, and no trailing space.
 
 ### Whitelist / include mode
 
