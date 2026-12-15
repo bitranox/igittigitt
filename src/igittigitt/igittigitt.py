@@ -1519,9 +1519,11 @@ def rewrite_brackets_like_git(git_pattern: str, *, windows: bool = _WINDOWS_PATH
       literal backslash; wcmatch on Windows reads it as a path separator. No Windows path holds a
       backslash in a name, so it is dropped from a bracket, and a pattern that has one outside
       a bracket matches no path.
+    - A ``[`` that is never closed (``a[b``, ``[c\\]``). git's wildmatch gives up on the whole
+      pattern, so it matches no path; wcmatch reads that ``[`` as a literal character.
 
     Returns ``None`` when the pattern can match no path, such as one with a bracket left with
-    nothing to match (``[/]``).
+    nothing to match (``[/]``) or one that is never closed.
 
     >>> rewrite_brackets_like_git('[d/]')
     '[d]'
@@ -1535,6 +1537,10 @@ def rewrite_brackets_like_git(git_pattern: str, *, windows: bool = _WINDOWS_PATH
     '[[:alpha:]]'
     >>> rewrite_brackets_like_git('a[/]b') is None
     True
+    >>> rewrite_brackets_like_git('a[b') is None, rewrite_brackets_like_git('[c\\\\]') is None
+    (True, True)
+    >>> rewrite_brackets_like_git('a\\\\[b')
+    'a\\\\[b'
     >>> rewrite_brackets_like_git('[a-f]/\\\\[d/]')
     '[a-f]/\\\\[d/]'
     >>> rewrite_brackets_like_git('[-c-a]'), rewrite_brackets_like_git('x[z-a]y')
@@ -1559,7 +1565,7 @@ def rewrite_brackets_like_git(git_pattern: str, *, windows: bool = _WINDOWS_PATH
         bracket = _bracket_items(git_pattern, index) if char == "[" else None
         if bracket is None:
             if char == "[":
-                break
+                return None
             index += 1
             continue
         text = git_pattern[index : bracket.close + 1]

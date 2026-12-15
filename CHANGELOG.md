@@ -8,6 +8,12 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Fixed
+
+- A pattern with a `[` that is never closed (`a[b`, `[c\]`, `!g[h`) matches no path, as in git,
+  whose wildmatch gives up on the whole pattern. wcmatch read that `[` as a literal character, so
+  `a[b` ignored a file named `a[b` and `!g[h` re-included `g[h`.
+
 ## [2.7.6] - 2026-12-14
 
 ### Fixed

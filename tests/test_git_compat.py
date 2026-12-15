@@ -405,6 +405,14 @@ def test_an_escaped_backslash_matches_like_git_on_every_os(tmp_path: Path) -> No
     _assert_matches_git(tmp_path, {".gitignore": gitignore}, ["x", "yy", "a/b", "cx", "dx"])
 
 
+def test_a_bracket_that_is_never_closed_matches_nothing_like_git(tmp_path: Path) -> None:
+    # git's wildmatch gives up on the whole pattern when a "[" is never closed (an escaped "\]"
+    # does not close it); wcmatch reads that "[" as a literal character instead.
+    gitignore = "a[b\n[c\\]\nd/[e\n*[f\ng*\n!g[h\n"
+    files = ["a[b", "ab", "[c]", "c", "d/[e", "d/e", "x[f", "g[h", "gh"]
+    _assert_matches_git(tmp_path, {".gitignore": gitignore}, files)
+
+
 # --- nested .gitignore files in hidden and glob-named directories -------------
 
 # Directory names a single root .gitignore never exercises: hidden ones (rule-file
