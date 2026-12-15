@@ -8,6 +8,11 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Documentation
+
+- `scripts/compare_git_compat.py` measures the README's "Git compatibility" table again and names
+  every cell that no longer holds. It is not part of the published package.
+
 ## [2.7.8] - 2026-12-15
 
 ### Documentation

@@ -73,8 +73,10 @@ probe known differences: excluded parent directories, `***`, a plain directory n
 counts as a directory (git takes a path as a directory when it ends in `/` or is a directory on
 disk, never a symlink to one), bracket expressions (`[...]`) that list a `/`, hold a reversed
 range or a character class, or are never closed, lines ending in `\/`, and lines with an empty path
-segment (`//`). igittigitt matched git on every path. The cases where another
-library differs, with each answer that differs from git in red:
+segment (`//`). igittigitt matched git on every path. The table shows a selection of the cases where
+another library differs, with each answer that differs from git in red;
+[`scripts/compare_git_compat.py`](https://github.com/bitranox/igittigitt/blob/master/scripts/compare_git_compat.py)
+holds all of them and measures them again:
 
 | Rules                           | Path                                 | git         | igittigitt  | pathspec                            | gitignore_parser                    |
 |---------------------------------|--------------------------------------|-------------|-------------|-------------------------------------|-------------------------------------|

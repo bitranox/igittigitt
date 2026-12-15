@@ -69,6 +69,23 @@ differently on Windows. The git
 invocation ignores your global and system git configuration, so the result depends only on the
 test's own `.gitignore` files.
 
+### The README's comparison table
+
+`scripts/compare_git_compat.py` measures the "Git compatibility" table of `README.md`: it asks git,
+igittigitt (this checkout), pathspec and gitignore_parser about every path of its `CASES` and
+compares the answers with the published table.
+
+```bash
+uv run scripts/compare_git_compat.py          # --json for machine-readable output
+```
+
+uv installs the two other libraries for the script alone, at the versions pinned in its header. It
+runs on Linux and macOS. It exits 0 when igittigitt answers like git on every path and the README is
+current, 1 when not (each stale cell is named), and 2 when it could not run. To add a row, add the
+case to `CASES`, run the script, and copy the answers and the new case and path counts into
+`README.md`. After raising a pinned version, change the versions the README names as well. `make
+testintegration` runs the same comparison.
+
 ## Versioning & Metadata
 
 - Single source of truth for package metadata is `pyproject.toml` (`[project]`).
