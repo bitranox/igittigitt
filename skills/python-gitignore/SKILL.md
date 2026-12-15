@@ -48,13 +48,14 @@ be re-included) while pathspec re-includes it, `x/***/y` matches only `x/a/y` in
 also `x/y` and `x/a/b/y` in git, a bracket that lists a `/` (`[d/]`, `src/[!/]`) matches nothing
 in pathspec while git matches its other characters (`[d/]` matches the directory `d`, so `d/f`
 is ignored; `src/[!/]` matches `src/a`), and pathspec raises an error
-on reading `[-c-a]` (git matches `-` and `c`) or a line ending in `\/`. It keeps only the files
-that match (`match_files`), or drops them with `negate=True`, but it reads no `.gitignore` files
-itself, so nested per-directory files are yours to assemble, and it has no directory-aware
-include mode. So for one `.gitignore` over a stream of files, `pathspec` with `re2` or `hyperscan`
-is the faster choice; use igittigitt when results must match git exactly, when nested `.gitignore`
-files must be found and applied, when the include mode must keep parent directories, or for the
-`igittigitt filter` CLI.
+on reading `[-c-a]` (git matches `-` and `c`) or a line ending in `\/`. pathspec also does not
+know the named classes (`[:alpha:]`, `[:digit:]`): `[[:alpha:]]x` does not match `ax` there, in
+git it does. pathspec keeps only the files that match (`match_files`), or drops them with
+`negate=True`, but it reads no `.gitignore` files itself, so nested per-directory files are yours
+to assemble, and it has no directory-aware include mode. So for one `.gitignore` over a stream of
+files, `pathspec` with `re2` or `hyperscan` is the faster choice; use igittigitt when results must
+match git exactly, when nested `.gitignore` files must be found and applied, when the include
+mode must keep parent directories, or for the `igittigitt filter` CLI.
 
 Why igittigitt specifically: it is validated against real `git check-ignore` (differential
 tests), it is **memory-bounded** (memory scales with the number of rules, not the number of
@@ -164,6 +165,18 @@ backslash. On Windows `\\` is a literal backslash too, as in git for Windows, no
 separator: no Windows name holds one, so there `\\` outside a bracket makes the rule match no
 path, while a `\\` inside a bracket adds no character to it (`[c\\]x` matches only `cx`).
 `pattern_original` and `check -v` show the line with its trailing spaces cut, as git does.
+
+These lines match no path either, in git and in igittigitt, and raise no error:
+
+- A `[` that is never closed: `a[b` does not match a file named `a[b`. Write `a\[b` for that name.
+- A named class git does not know, anywhere in the pattern: `[[:word:]]` and `[a[:word:]]` match
+  nothing, not even `a`; write `[[:alnum:]_]` for `[[:word:]]`. git knows `alnum`, `alpha`,
+  `blank`, `cntrl`, `digit`, `graph`, `lower`, `print`, `punct`, `space`, `upper` and `xdigit`:
+  `[[:digit:]]x` matches `1x`.
+- An empty path segment: `src//build` does not match `src/build`, and `//a` does not match `a`.
+  Write one `/`.
+
+Loading rules:
 
 - To load rules from a file, call `parse_rule_file` (or `parse_rule_files`) rather than reading
   its lines yourself: like git, both end a line only at `\n`, drop one `\r` before it, and skip

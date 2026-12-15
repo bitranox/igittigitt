@@ -8,6 +8,15 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.7.8] - 2026-12-15
+
+### Documentation
+
+- The python-gitignore skill lists three more kinds of rule line that match no path: one with a
+  `[` that is never closed, one with a named class git does not know, and one with an empty path
+  segment, each with the spelling that works. It also says that pathspec does not know named
+  classes such as `[:alpha:]`.
+
 ## [2.7.7] - 2026-12-15
 
 ### Fixed
