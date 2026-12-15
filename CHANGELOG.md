@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.7.7] - 2026-12-15
+
 ### Fixed
 
 - A pattern with a `[` that is never closed (`a[b`, `[c\]`, `!g[h`) matches no path, as in git,
