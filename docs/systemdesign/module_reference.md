@@ -11,8 +11,8 @@ The whole matching engine lives here (pure Python, no dependency on the `git` bi
   `shutil_include` as the `copytree` filter.
 - `IgnoreRule` - a slotted `@dataclass` holding one compiled rule.
 - Pattern-translation helpers: `get_rules_from_git_pattern`, `rewrite_brackets_like_git`,
-  `collapse_asterisk_runs`, `trim_trailing_spaces`, `ends_in_lone_backslash`,
-  `get_match_anchored`, `get_match_files`, `create_rule_variations`.
+  `rewrite_slashes_like_git`, `collapse_asterisk_runs`, `trim_trailing_spaces`,
+  `ends_in_lone_backslash`, `get_match_anchored`, `get_match_files`, `create_rule_variations`.
 
 ### From a git pattern to a wcmatch glob
 
@@ -22,11 +22,16 @@ wildmatch, so `get_rules_from_git_pattern` rewrites them first:
 - Exactly one trailing `/` is taken off and makes the rule directory-only, as in git's `dir.c`.
   A pattern then ending in a lone backslash (`foo\/`) matches no path.
 - `rewrite_brackets_like_git` reads each bracket expression as wildmatch does (a leading `]`,
-  `!` or `^`, ranges, escapes, `[:class:]`) and writes it again when wcmatch would read it
-  differently: a bracket that lists `/` (git never matches `/` with a bracket; wcmatch takes the
-  `[` literally) loses the `/`, and a reversed range (`c-a`) keeps only its first character,
+  `!` or `^`, ranges, escapes, `[:class:]`) and always writes it again with its special
+  characters escaped, since wcmatch reads several spellings differently: a bracket that lists `/`
+  (git never matches `/` with a bracket; wcmatch takes the `[` literally) loses the `/`, and a reversed range (`c-a`) keeps only its first character,
   which git has already compared on its own. A bracket left with nothing to match makes the
-  pattern match no path; a negated one left empty becomes `?`.
+  pattern match no path; a negated one left empty becomes `?`. A bracket that is never
+  closed, or that names a class git does not know (`[:word:]`, which wcmatch does know), makes the
+  whole pattern match no path, because wildmatch gives up there.
+- `rewrite_slashes_like_git` refuses a pattern with an empty path segment (`//a`, `a//b`, a bare
+  `/`): no path has one, while wcmatch reads a run of `/` as one. An escaped `\/` is a plain `/`,
+  except that `**\/b` needs at least one directory, so it is written `*/**/b`.
 - On Windows wcmatch reads an escaped backslash as a path separator, while git, git for Windows
   included, reads it as a literal backslash. No Windows file name holds one, so the backslash is
   dropped from a bracket, and a pattern with one outside a bracket matches no path.

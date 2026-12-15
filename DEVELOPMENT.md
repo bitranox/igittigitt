@@ -61,10 +61,11 @@ These tests are skipped by `make test` and in CI, and run with `make testintegra
 ### git compatibility tests
 
 `tests/test_git_compat.py` compares igittigitt with the real `git check-ignore` (scenarios, a
-seeded fuzz of random rules, a seeded fuzz of bracket expressions, and the `check -v` output). It
+seeded fuzz of random rules, of bracket expressions and of slashes, and the `check -v` output). It
 needs `git` on PATH and is skipped without it. Most of it runs on POSIX only, since its paths
-hold characters Windows does not allow in a file name; the test for an escaped backslash
-(`\\`) runs on every OS, because git for Windows and wcmatch read it differently there. The git
+hold characters Windows does not allow in a file name; the named tests for escaped backslashes
+(`\\`), brackets, character classes and slashes run on every OS, because wcmatch reads some of them
+differently on Windows. The git
 invocation ignores your global and system git configuration, so the result depends only on the
 test's own `.gitignore` files.
 

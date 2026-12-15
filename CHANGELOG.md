@@ -13,6 +13,20 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 - A pattern with a `[` that is never closed (`a[b`, `[c\]`, `!g[h`) matches no path, as in git,
   whose wildmatch gives up on the whole pattern. wcmatch read that `[` as a literal character, so
   `a[b` ignored a file named `a[b` and `!g[h` re-included `g[h`.
+- A pattern with a character class git does not know (`[[:foo:]]`, and `[[:word:]]` and
+  `[[:ascii:]]`, which wcmatch knows) matches no path, as in git. `[[:word:]]` ignored every
+  name of one letter, digit or `_`.
+- A bracket with a range that ends in front of a class, or of text that looks like one
+  (`[^\[-[:alpha:]`, `[--[:alpha:][:alpha:]]`), matches as in git. wcmatch read a class where git
+  reads none, and some of these patterns made matching fail with `re.error`.
+- A pattern with an empty path segment (`//a`, `a//b`) matches no path, as in git; a run of `/`
+  was read as one. On Python 3.10 (wcmatch 11.1) a line holding only `/` ignored every directory.
+- `**\/b` matches `b` only below a directory, as in git, not at the top.
+
+### Documentation
+
+- The README's git compatibility table covers character classes, brackets that are never closed
+  and empty path segments (34 cases).
 
 ## [2.7.6] - 2026-12-14
 

@@ -374,14 +374,15 @@ def test_matches_git_fuzz(seed: int, tmp_path: Path) -> None:
 _BRACKET_TOKENS = [
     "a", "d", "x", "-", "+", ".", "0", "]", "[", "!", "^", ":", "/", "/", "\\/",
     "\\a", "\\]", "\\-", "\\[", "\\\\", "a-c", "+-/", ".-0", "/-a", "c-a", "--/", "\\/-a",
-    "[:alpha:]", "[:digit:]", "[:alpha]",
+    "[:alpha:]", "[:digit:]", "[:alpha]", "[:foo:]", "[:word:]", "[:", "\\[-[",
 ]  # fmt: skip
 _BRACKET_NAMES = ["a", "b", "c", "d", "x", "-", "+", ".", "0", "]", "[", "!", "^", ":", "\\"]
 
 
 def _random_bracket_pattern(rng: random.Random) -> str:
     body = "".join(rng.choice(_BRACKET_TOKENS) for _ in range(rng.randint(1, 4)))
-    bracket = "[" + rng.choice(["", "", "!", "^"]) + body + "]"
+    # One in five is left open: git gives up on such a pattern.
+    bracket = "[" + rng.choice(["", "", "!", "^"]) + body + rng.choice(["]", "]", "]", "]", ""])
     return rng.choice(["", "", "d/", "/", "*", "**/"]) + bracket + rng.choice(["", "", "/f", "*", "x", "/"])
 
 
@@ -411,6 +412,68 @@ def test_a_bracket_that_is_never_closed_matches_nothing_like_git(tmp_path: Path)
     gitignore = "a[b\n[c\\]\nd/[e\n*[f\ng*\n!g[h\n"
     files = ["a[b", "ab", "[c]", "c", "d/[e", "d/e", "x[f", "g[h", "gh"]
     _assert_matches_git(tmp_path, {".gitignore": gitignore}, files)
+
+
+def test_a_bracket_with_an_unknown_character_class_matches_nothing_like_git(tmp_path: Path) -> None:
+    # git's wildmatch gives up on the whole pattern at a "[:name:]" it does not know. wcmatch reads
+    # an unknown one as literal characters, and knows two that git does not: "ascii" and "word".
+    patterns = ["[[:foo:]]", "[[:word:]]", "[[:ascii:]]", "[[:Alpha:]]", "[![:foo:]]", "[[::]]", "[[:[[:alpha:]]"]
+    gitignores = {f"t{index}/.gitignore": f"{pattern}\n" for index, pattern in enumerate(patterns)}
+    names = ["a", "A", "1", "_", "[", "]", "[]", "a]", "f]"]
+    _assert_matches_git(tmp_path, gitignores, [f"t{index}/{name}" for index in range(len(patterns)) for name in names])
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *["alnum", "alpha", "blank", "cntrl", "digit", "graph", "print", "punct", "space", "xdigit"],
+        # git folds case on macOS and Windows, where "upper" matches a lower-case letter too
+        pytest.param("lower", marks=pytest.mark.os_linux),
+        pytest.param("upper", marks=pytest.mark.os_linux),
+    ],
+)
+def test_every_character_class_git_knows_matches_like_git(name: str, tmp_path: Path) -> None:
+    files = [f"{char}f" for char in "aZ0_-. ~"] + ["f"]
+    _assert_matches_git(tmp_path, {".gitignore": f"[[:{name}:]]f\n"}, files)
+
+
+@pytest.mark.parametrize("pattern", ["[^\\[-[:alpha:]", "[--[:alpha:][:alpha:]]"])
+def test_a_range_that_ends_in_front_of_a_class_like_text_matches_like_git(pattern: str, tmp_path: Path) -> None:
+    # The "[" ends the range ("[-[", "--["), so the ":alpha:" after it is plain characters. wcmatch
+    # reads the class "[:alpha:]" there, and built an invalid regex from the second pattern.
+    files = ["a", "l", "b", "[", "!", "a]", "x]", "-"]
+    _assert_matches_git(tmp_path, {".gitignore": f"{pattern}\n"}, files)
+
+
+# --- empty path segments --------------------------------------------------------
+
+_SEGMENT_TOKENS = ["/", "/", "//", "\\/", "a", "b", "*", "**", "[b/]", "?"]
+
+
+@pytest.mark.parametrize("pattern", ["/", "//a", "a//b", "**//b", "a/**//b", "a\\//b", "a/\\/b", "\\/a", "//*", "a//"])
+def test_an_empty_path_segment_matches_nothing_like_git(pattern: str, tmp_path: Path) -> None:
+    # No path holds "//", so git never matches such a line; only one leading and one trailing "/"
+    # are taken off.
+    _assert_matches_git(tmp_path, {".gitignore": f"{pattern}\n"}, ["a/b", "b", "c/a/b", "d/e/b/f"])
+
+
+@pytest.mark.parametrize("pattern", ["**\\/b", "a/**\\/b", "a\\/b", "***\\/b"])
+def test_an_escaped_slash_matches_like_git(pattern: str, tmp_path: Path) -> None:
+    # "**/b" matches b at the top, "**\\/b" only below a directory.
+    _assert_matches_git(tmp_path, {".gitignore": f"{pattern}\n"}, ["b", "c/b", "c/d/b", "a/b", "a/c/b"])
+
+
+@pytest.mark.os_posix
+@pytest.mark.parametrize("seed", range(6))
+def test_slashes_match_git_fuzz(seed: int, tmp_path: Path) -> None:
+    rng = random.Random(seed)
+    gitignores: dict[str, str] = {}
+    files: list[str] = []
+    for index in range(40):
+        pattern = "".join(rng.choice(_SEGMENT_TOKENS) for _ in range(rng.randint(1, 5)))
+        gitignores[f"t{index}/.gitignore"] = f"{pattern}\n"
+        files += [f"t{index}/{name}" for name in ("a/b/a", "b", "ab", "c/a/ab", "c/b/d", "e/f/g/b")]
+    _assert_matches_git(tmp_path, gitignores, files)
 
 
 # --- nested .gitignore files in hidden and glob-named directories -------------

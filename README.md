@@ -53,7 +53,7 @@ How igittigitt compares with the two other Python libraries for `.gitignore` mat
 [`pathspec`](https://pypi.org/project/pathspec/) and
 [`gitignore_parser`](https://pypi.org/project/gitignore-parser/). The features and speed were
 measured in November 2026 with igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13; git
-compatibility in December 2026 with igittigitt 2.7.6 and the same pathspec and gitignore_parser
+compatibility in December 2026 with igittigitt 2.7.7 and the same pathspec and gitignore_parser
 versions.
 
 ### Features
@@ -68,11 +68,12 @@ versions.
 
 ### Git compatibility
 
-Checked against `git check-ignore --no-index` on Linux, on nineteen cases (37 paths) chosen to
+Checked against `git check-ignore --no-index` on Linux, on 34 cases (67 paths) chosen to
 probe known differences: excluded parent directories, `***`, a plain directory name, whether a path
 counts as a directory (git takes a path as a directory when it ends in `/` or is a directory on
-disk, never a symlink to one), bracket expressions (`[...]`) that list a `/` or hold a reversed
-range, and lines ending in `\/`. igittigitt matched git on every path. The cases where another
+disk, never a symlink to one), bracket expressions (`[...]`) that list a `/`, hold a reversed
+range or a character class, or are never closed, lines ending in `\/`, and lines with an empty path
+segment (`//`). igittigitt matched git on every path. The cases where another
 library differs, with each answer that differs from git in red:
 
 | Rules                           | Path                                 | git         | igittigitt  | pathspec                            | gitignore_parser                    |
@@ -91,6 +92,12 @@ library differs, with each answer that differs from git in red:
 | `[/]`                           | `[/]`, a file `]` in a directory `[` | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{error}}$       |
 | `[-c-a]`                        | `c`                                  | ignored     | ignored     | $\color{red}{\textsf{error}}$       | $\color{red}{\textsf{error}}$       |
 | `foo\/`                         | `foo`, a directory on disk           | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not ignored                         |
+| `[[:alpha:]]x`                  | `ax`                                 | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+| `[[:foo:]]`                     | `f]`                                 | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
+| `a[b`                           | `a[b`                                | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| `[c\]`                          | `c`                                  | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
+| `g*` then `!g[h`                | `g[h`                                | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+| `//a`                           | `a`                                  | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 
 The `build/keep.txt` and `a/b/c.txt` rows are git's rule that a file cannot be re-included when
 a parent directory is excluded. A bracket expression never matches `/` in git, but its other
@@ -98,7 +105,9 @@ characters still do, and the `/` in it still anchors the pattern: `[d/]` matches
 and `[!/]` any one character. In `[-c-a]` the range `c-a` is reversed and matches nothing, but git
 has already compared `c` on its own, so the bracket matches `-` and `c`. git takes one trailing
 `/` off a line, which leaves `foo\` ending in a backslash that escapes nothing, so it matches no
-path.
+path. git gives up on the whole pattern when a `[` is never closed (an escaped `\]` does not close
+it) or when it does not know the character class, so `a[b`, `[c\]`, `!g[h` and `[[:foo:]]` match
+no path. It takes only one leading `/` off `//a`, and no path starts with the `/` that is left.
 
 *error* means the library raises an exception: pathspec when it reads the rules `[-c-a]` and
 `foo\/`, gitignore_parser when it reads `[/]` and when it matches a path against `src/[!/]` or
@@ -260,6 +269,9 @@ ending in a backslash that escapes nothing (`lone\`), match no path. So does a l
 Windows `\\` is a literal backslash too, as in git for Windows, not a path separator; no Windows
 file name holds one, so there a pattern with `\\` outside a bracket matches no path, while a
 `\\` inside a bracket adds no character to it (`[c\\]x` matches only `cx`).
+Three more kinds of line match no path, in git and here: one with a `[` that is never closed
+(`a[b`; write `a\[b` for a file of that name), one with a character class git does not know
+(`[[:word:]]`), and one with an empty path segment (`a//b`).
 `pattern_original` and `check -v` show the line with its trailing spaces cut, as
 `git check-ignore -v` does.
 
