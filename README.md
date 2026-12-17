@@ -271,9 +271,17 @@ rule with an umlaut matches only the case it is written in. A single upper-case 
 (`[A]`) or behind a backslash (`\A`) matches nothing, while a range (`[A-C]`) and `[[:upper:]]` match
 letters of either case.
 
-igittigitt reads no git configuration, so the operating system decides, not the repository. In a
+igittigitt reads no git configuration, so the operating system decides, not the repository. For a
 repository whose `core.ignorecase` differs from that default (on a case-sensitive APFS volume, or
-set by hand), git and igittigitt disagree about names that differ only in case.
+set by hand), say so with `fold_case`, which both parsers take:
+
+```python
+parser = igittigitt.IgnoreParser(fold_case=False)  # as git with core.ignorecase=false
+parser = igittigitt.IgnoreParser(fold_case=True)  # as git with core.ignorecase=true
+```
+
+On Windows `fold_case=False` changes nothing: case is always ignored there. The command line has no
+such option and always uses the default of the operating system.
 
 ### Spaces, backslashes and comments in rule lines
 

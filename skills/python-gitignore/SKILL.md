@@ -126,6 +126,7 @@ Key methods on `IgnoreParser`:
 - `shutil_ignore(base_dir, names) -> set[str]` - drop-in `ignore=` callback for `copytree`.
 - `load_default_patterns(base_dir)` - add git's user-level ignore file on its own.
 - `IgnoreParser(dir_cache_max=8192)` - per-parser directory-decision cache size (`0` disables).
+- `IgnoreParser(fold_case=...)` - ignore or compare case; see "Upper and lower case" below.
 
 `igittigitt.conf_igittigitt.add_default_patterns = False` changes the default that
 `parse_rule_files` uses when its caller does not pass `add_default_patterns`.
@@ -151,6 +152,29 @@ for entry in os.scandir("/path/to/project"):
 `pathlib.Path("build/")` drops the trailing slash, so a `Path` to a directory that is not on
 disk counts as a file: pass `is_dir=True`. Pass `follow_symlinks=False` from a `DirEntry` to keep
 git's rule that a symlink to a directory is a file.
+
+### Upper and lower case
+
+By default case counts on Linux and is ignored on macOS and Windows, which is what `git init` sets
+up there (`core.ignorecase`): on macOS `*.log` matches `A.LOG` and `Build/` matches `build`.
+igittigitt reads no git configuration. For a repository whose setting differs from that default (a
+case-sensitive APFS volume, or the setting changed by hand), run
+`git config --type=bool core.ignorecase` inside it (no output means false) and pass the answer on:
+
+```python
+parser = igittigitt.IgnoreParser(fold_case=False)  # as git with core.ignorecase=false
+parser = igittigitt.IgnoreParser(fold_case=True)  # as git with core.ignorecase=true
+```
+
+- Both parsers, `IgnoreParser` and `IncludeParser`, take `fold_case`, by keyword only. Its default is
+  `True` on macOS and `False` on Linux and Windows.
+- On Windows case is always ignored, by the matching underneath: `fold_case=False` does not make it
+  count there.
+- The CLI has no such option and always uses the default of the operating system.
+- With `fold_case=True`, on macOS and Linux, the details are git's too: only the letters A to Z are
+  folded (`Ä.log` does not match `ä.log`), a single capital in a bracket (`x[A]y`) matches nothing,
+  and a range (`[A-C]`) or `[[:upper:]]` matches either case.
+- To match both cases on every OS, list both: `*.[Ll][Oo][Gg]`.
 
 ### Spaces, backslashes and comments in a rule line
 

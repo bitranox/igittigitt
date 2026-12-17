@@ -8,6 +8,12 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Added
+
+- `IgnoreParser` and `IncludeParser` take `fold_case`: `True` ignores case as git does with
+  `core.ignorecase=true`, `False` compares it. The default is `True` on macOS and `False` elsewhere.
+  On Windows `False` changes nothing, since case is always ignored there.
+
 ### Changed
 
 - **On macOS rules ignore case**, as git does there by default: `git init` sets `core.ignorecase` to
@@ -16,8 +22,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
   names can have more ignored (or, in include mode, more kept) paths than before. `pattern_glob` of
   a rule is in lower case there; `pattern_original` is the line as written. igittigitt reads no git
   configuration: a repository whose `core.ignorecase` differs from that default (on a case-sensitive
-  APFS volume, or set by hand) still gets the operating system's answer. Linux and Windows behave as
-  before.
+  APFS volume, or set by hand) gets the operating system's answer unless you pass `fold_case`. Linux
+  and Windows behave as before.
 
 ### Documentation
 
