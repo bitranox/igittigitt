@@ -5,8 +5,9 @@ file(s), create the real files/directories, then ask ``git check-ignore`` (the
 oracle) about every path and compare with :class:`igittigitt.IgnoreParser`.
 
 The git invocation is made deterministic by neutralising the user/global/system
-git configuration (no ``core.excludesFile``, no ``~/.gitconfig``), so the result
-depends only on the in-repo ``.gitignore`` files.
+git configuration (no ``core.excludesFile``, no ``~/.gitconfig``) and by setting
+``core.ignorecase``, which ``git init`` otherwise takes from the file system, so the
+result depends only on the in-repo ``.gitignore`` files.
 
 The whole module is skipped when ``git`` is not on PATH.
 """
@@ -30,6 +31,13 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not ins
 
 _GIT = shutil.which("git") or "git"
 
+#: Whether igittigitt ignores case here. It goes by the operating system, git by core.ignorecase.
+_IGNORES_CASE = sys.platform == "win32"
+
+
+def _git_bool(value: bool) -> str:
+    return "true" if value else "false"
+
 
 def _git_env() -> dict[str, str]:
     import os
@@ -45,11 +53,11 @@ def _git_env() -> dict[str, str]:
 
 def _init_repo(root: Path) -> None:
     subprocess.run([_GIT, "init", "-q", str(root)], check=True, env=_git_env())
-    subprocess.run(
-        [_GIT, "-C", str(root), "config", "core.excludesFile", "/dev/null"],
-        check=True,
-        env=_git_env(),
-    )
+    # "git init" sets core.ignorecase to true on a file system that ignores case (macOS, Windows).
+    # git then folds case inside bracket ranges as well: "[+-[]" matches "b" through "B".
+    settings = {"core.excludesFile": "/dev/null", "core.ignorecase": _git_bool(_IGNORES_CASE)}
+    for key, value in settings.items():
+        subprocess.run([_GIT, "-C", str(root), "config", key, value], check=True, env=_git_env())
 
 
 def _git_ignored(root: Path, rel_paths: list[str]) -> set[str]:
@@ -116,6 +124,21 @@ def _assert_matches_git(tmp_path: Path, gitignores: dict[str, str], files: list[
         if mine != theirs:
             mismatches.append(f"{rel}: igittigitt={mine} git={theirs}")
     assert not mismatches, "disagreement with git:\n" + "\n".join(mismatches)
+
+
+def test_git_compares_case_as_igittigitt_does_whatever_git_init_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A template that sets core.ignorecase stands in for the file system "git init" probes, so this
+    # checks on Linux what happens on macOS. With case folded, "+-[" spans "A" to "Z" and takes "b"
+    # too: the kind of pattern the bracket fuzz below writes.
+    template = tmp_path / "template"
+    template.mkdir()
+    (template / "config").write_text(f"[core]\n\tignorecase = {_git_bool(not _IGNORES_CASE)}\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(template))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _assert_matches_git(repo, {".gitignore": "*.log\n[+-[]\n"}, ["a.log", "A.LOG", "b", "0"])
 
 
 # Each scenario: (gitignore-files, list-of-paths-to-create)
@@ -427,9 +450,9 @@ def test_a_bracket_with_an_unknown_character_class_matches_nothing_like_git(tmp_
     "name",
     [
         *["alnum", "alpha", "blank", "cntrl", "digit", "graph", "print", "punct", "space", "xdigit"],
-        # git folds case on macOS and Windows, where "upper" matches a lower-case letter too
-        pytest.param("lower", marks=pytest.mark.os_linux),
-        pytest.param("upper", marks=pytest.mark.os_linux),
+        # git folds case on Windows, where "upper" matches a lower-case letter too
+        pytest.param("lower", marks=pytest.mark.os_posix),
+        pytest.param("upper", marks=pytest.mark.os_posix),
     ],
 )
 def test_every_character_class_git_knows_matches_like_git(name: str, tmp_path: Path) -> None:

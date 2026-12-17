@@ -66,8 +66,10 @@ needs `git` on PATH and is skipped without it. Most of it runs on POSIX only, si
 hold characters Windows does not allow in a file name; the named tests for escaped backslashes
 (`\\`), brackets, character classes and slashes run on every OS, because wcmatch reads some of them
 differently on Windows. The git
-invocation ignores your global and system git configuration, so the result depends only on the
-test's own `.gitignore` files.
+invocation ignores your global and system git configuration and sets `core.ignorecase` to what
+igittigitt does on that OS (case is ignored on Windows only), so the result depends only on the
+test's own `.gitignore` files. Without that setting `git init` takes it from the file system, and git
+ignores case on macOS.
 
 ### The README's comparison table
 
