@@ -7,7 +7,8 @@ oracle) about every path and compare with :class:`igittigitt.IgnoreParser`.
 The git invocation is made deterministic by neutralising the user/global/system
 git configuration (no ``core.excludesFile``, no ``~/.gitconfig``) and by setting
 ``core.ignorecase``, which ``git init`` otherwise takes from the file system, so the
-result depends only on the in-repo ``.gitignore`` files.
+result depends only on the in-repo ``.gitignore`` files. Off Windows every comparison runs
+with case compared and with case ignored, so Linux also checks what macOS does.
 
 The whole module is skipped when ``git`` is not on PATH.
 """
@@ -22,17 +23,48 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 import igittigitt
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
 
 _GIT = shutil.which("git") or "git"
 
 #: Whether igittigitt ignores case here. It goes by the operating system, git by core.ignorecase.
-_IGNORES_CASE = sys.platform == "win32"
+_IGNORES_CASE = sys.platform in ("win32", "darwin")
+
+
+@dataclass(frozen=True)
+class _Round:
+    """One comparison with git: how git treats case, our parser for it, and how the rules are written."""
+
+    name: str
+    ignore_case: bool
+    parser: Callable[[], igittigitt.IgnoreParser]
+    swap_case: bool = False
+
+
+#: The names the scenarios and the fuzz tests use are mostly lower case, so one round swaps the case
+#: of the rules: without it, ignoring case would hardly ever decide anything.
+_POSIX_ROUNDS = (
+    _Round("case compared", ignore_case=False, parser=lambda: igittigitt.IgnoreParser(fold_case=False)),
+    _Round("case ignored", ignore_case=True, parser=lambda: igittigitt.IgnoreParser(fold_case=True)),
+    _Round("case ignored, rules in the other case", True, lambda: igittigitt.IgnoreParser(fold_case=True), True),
+)
+#: On Windows wcmatch ignores case itself, so there is one way to match.
+_ROUNDS = (_Round("as on Windows", True, igittigitt.IgnoreParser),) if sys.platform == "win32" else _POSIX_ROUNDS
+#: ``[:alpha:]`` keeps its case when the rest of a rule is swapped: ``[:ALPHA:]`` is no class.
+_CLASS_OR_LETTER = re.compile(r"\[:[a-z]+:\]|[A-Za-z]")
+
+
+def _swap_case(rules: str) -> str:
+    return _CLASS_OR_LETTER.sub(lambda found: found[0] if len(found[0]) > 1 else found[0].swapcase(), rules)
 
 
 def _git_bool(value: bool) -> str:
@@ -51,11 +83,11 @@ def _git_env() -> dict[str, str]:
     }
 
 
-def _init_repo(root: Path) -> None:
+def _init_repo(root: Path, *, ignore_case: bool = _IGNORES_CASE) -> None:
     subprocess.run([_GIT, "init", "-q", str(root)], check=True, env=_git_env())
     # "git init" sets core.ignorecase to true on a file system that ignores case (macOS, Windows).
     # git then folds case inside bracket ranges as well: "[+-[]" matches "b" through "B".
-    settings = {"core.excludesFile": "/dev/null", "core.ignorecase": _git_bool(_IGNORES_CASE)}
+    settings = {"core.excludesFile": "/dev/null", "core.ignorecase": _git_bool(ignore_case)}
     for key, value in settings.items():
         subprocess.run([_GIT, "-C", str(root), "config", key, value], check=True, env=_git_env())
 
@@ -108,37 +140,130 @@ def _all_relpaths(root: Path) -> list[str]:
 
 
 def _assert_matches_git(tmp_path: Path, gitignores: dict[str, str], files: list[str]) -> None:
-    _init_repo(tmp_path)
     _materialise(tmp_path, files, gitignores)
-
-    rel_paths = _all_relpaths(tmp_path)
-    oracle = _git_ignored(tmp_path, rel_paths)
-
-    parser = igittigitt.IgnoreParser()
-    parser.parse_rule_files(base_dir=tmp_path, add_default_patterns=False)
-
-    mismatches: list[str] = []
-    for rel in rel_paths:
-        mine = parser.match(tmp_path / rel)
-        theirs = rel in oracle
-        if mine != theirs:
-            mismatches.append(f"{rel}: igittigitt={mine} git={theirs}")
+    mismatches = [line for case_round in _ROUNDS for line in _mismatches(tmp_path, gitignores, case_round)]
     assert not mismatches, "disagreement with git:\n" + "\n".join(mismatches)
 
 
+def _mismatches(root: Path, gitignores: dict[str, str], case_round: _Round) -> list[str]:
+    _init_repo(root, ignore_case=case_round.ignore_case)
+    rules = {rel: _swap_case(text) if case_round.swap_case else text for rel, text in gitignores.items()}
+    _materialise(root, [], rules)
+    rel_paths = _all_relpaths(root)
+    oracle = _git_ignored(root, rel_paths)
+    parser = case_round.parser()
+    parser.parse_rule_files(base_dir=root, add_default_patterns=False)
+    return [
+        f"{rel} ({case_round.name}): igittigitt={mine} git={rel in oracle}"
+        for rel in rel_paths
+        if (mine := parser.match(root / rel)) != (rel in oracle)
+    ]
+
+
+@pytest.mark.parametrize("found", [False, True])
 def test_git_compares_case_as_igittigitt_does_whatever_git_init_found(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    found: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A template that sets core.ignorecase stands in for the file system "git init" probes, so this
     # checks on Linux what happens on macOS. With case folded, "+-[" spans "A" to "Z" and takes "b"
     # too: the kind of pattern the bracket fuzz below writes.
     template = tmp_path / "template"
     template.mkdir()
-    (template / "config").write_text(f"[core]\n\tignorecase = {_git_bool(not _IGNORES_CASE)}\n", encoding="utf-8")
+    (template / "config").write_text(f"[core]\n\tignorecase = {_git_bool(found)}\n", encoding="utf-8")
     monkeypatch.setenv("GIT_TEMPLATE_DIR", str(template))
     repo = tmp_path / "repo"
     repo.mkdir()
     _assert_matches_git(repo, {".gitignore": "*.log\n[+-[]\n"}, ["a.log", "A.LOG", "b", "0"])
+
+
+# --- ignoring case ---------------------------------------------------------------
+
+
+def test_the_default_parser_ignores_case_where_git_init_turns_that_on(tmp_path: Path) -> None:
+    # core.ignorecase stays what "git init" found in the file system here: this is what a user of
+    # this OS gets from git and from igittigitt without setting anything.
+    subprocess.run([_GIT, "init", "-q", str(tmp_path)], check=True, env=_git_env())
+    files = ["A.LOG", "build/x", "Other.txt"]
+    _materialise(tmp_path, files, {".gitignore": "*.log\nBuild/\n"})
+
+    parser = igittigitt.IgnoreParser()
+    parser.parse_rule_files(base_dir=tmp_path, add_default_patterns=False)
+
+    ours = {name for name in files if parser.match(tmp_path / name)}
+    assert ours == _git_ignored(tmp_path, files)
+    assert ours == ({"A.LOG", "build/x"} if _IGNORES_CASE else set())
+
+
+_UMLAUT_UPPER, _UMLAUT_LOWER = chr(0xC4), chr(0xE4)
+
+
+@pytest.mark.os_posix
+@pytest.mark.parametrize(
+    ("rules", "name", "ignored"),
+    [
+        ("*.log", "A.LOG", True),
+        ("*.LOG", "a.log", True),
+        ("Build/", "build/x", True),
+        ("/Src/*.PY", "src/a.py", True),
+        ("**/Cache/T*", "a/cache/tmp", True),
+        ("*.log\n!KEEP.log", "keep.LOG", False),
+        ("*.log\n!KEEP.log", "other.LOG", True),
+        ("[A-C]x", "bX", True),
+        ("[a-c]x", "BX", True),
+        ("[+-[]", "b", True),  # the range spans "A" to "Z"
+        ("[[:upper:]]x", "ax", True),
+        ("[[:lower:]]x", "Ax", True),
+        ("[![:upper:]]x", "ax", False),
+        ("[![:upper:]]x", "1x", True),
+        # git lowers the letters of the path and of a range, not a single one in a bracket or one
+        # behind a backslash: an upper-case letter there matches no path, not even itself
+        ("[A]x", "Ax", False),
+        ("[A]x", "ax", False),
+        ("[!A]x", "Ax", True),
+        ("[Aa]x", "Ax", True),
+        ("\\Ax", "Ax", False),
+        ("\\ax", "Ax", True),
+        # only A to Z have another case for git
+        (f"{_UMLAUT_UPPER}.txt", f"{_UMLAUT_UPPER}.TXT", True),
+        (f"{_UMLAUT_UPPER}.txt", f"{_UMLAUT_LOWER}.txt", False),
+        (f"*{_UMLAUT_UPPER}", f"X{_UMLAUT_LOWER}", False),
+        ("kelvin", chr(0x212A) + "elvin", False),
+        ("*s", "x" + chr(0x17F), False),
+    ],
+)
+def test_ignoring_case_matches_like_git(rules: str, name: str, ignored: bool, tmp_path: Path) -> None:
+    _init_repo(tmp_path, ignore_case=True)
+    _materialise(tmp_path, [name], {".gitignore": f"{rules}\n"})
+    parser = igittigitt.IgnoreParser(fold_case=True)
+    parser.parse_rule_files(base_dir=tmp_path, add_default_patterns=False)
+
+    assert (name in _git_ignored(tmp_path, [name])) is ignored, "the expectation is not what git does"
+    assert parser.match(tmp_path / name) is ignored
+
+
+@pytest.mark.os_posix
+@pytest.mark.parametrize("ignore_case", [False, True])
+def test_the_directory_of_a_rule_file_is_compared_as_git_compares_the_work_tree(
+    ignore_case: bool, tmp_path: Path
+) -> None:
+    root = tmp_path / "Repo"
+    root.mkdir()
+    _init_repo(root, ignore_case=ignore_case)
+    _materialise(root, ["a.log"], {".gitignore": "*.log\n"})
+    parser = igittigitt.IgnoreParser(fold_case=ignore_case)
+    parser.parse_rule_files(base_dir=root, add_default_patterns=False)
+    other_spelling = f"{tmp_path}/rEPO/a.log"
+
+    # asked directly: git refuses a path outside the work tree (exit 128)
+    git = subprocess.run(
+        [_GIT, "-C", str(root), "check-ignore", "-q", "--no-index", other_spelling],
+        capture_output=True,
+        env=_git_env(),
+        check=False,
+    )
+
+    assert git.returncode == (0 if ignore_case else 128), git.stderr
+    assert parser.match(other_spelling) is ignore_case
 
 
 # Each scenario: (gitignore-files, list-of-paths-to-create)
@@ -399,7 +524,7 @@ _BRACKET_TOKENS = [
     "\\a", "\\]", "\\-", "\\[", "\\\\", "a-c", "+-/", ".-0", "/-a", "c-a", "--/", "\\/-a",
     "[:alpha:]", "[:digit:]", "[:alpha]", "[:foo:]", "[:word:]", "[:", "\\[-[",
 ]  # fmt: skip
-_BRACKET_NAMES = ["a", "b", "c", "d", "x", "-", "+", ".", "0", "]", "[", "!", "^", ":", "\\"]
+_BRACKET_NAMES = ["a", "b", "c", "d", "X", "-", "+", ".", "0", "]", "[", "!", "^", ":", "\\"]
 
 
 def _random_bracket_pattern(rng: random.Random) -> str:
@@ -578,7 +703,17 @@ _VERBOSE_TREE: dict[str, str] = {
     ".gitignore": "*.log\n!keep.log\nbuild/\n!build/keep\n",
     "sub/.gitignore": "*.tmp\n!ok.tmp\n",
 }
-_VERBOSE_FILES = ["a.log", "keep.log", "sub/x.tmp", "sub/ok.tmp", "build/keep", "build/x", "sub/deep/y.log", "src.py"]
+_VERBOSE_FILES = [
+    "a.log",
+    "B.LOG",
+    "keep.log",
+    "sub/x.tmp",
+    "sub/ok.tmp",
+    "build/keep",
+    "build/x",
+    "sub/deep/y.log",
+    "src.py",
+]
 
 
 def _run_both(root: Path, git_args: list[str], our_args: list[str], payload: str | None) -> tuple[object, object]:

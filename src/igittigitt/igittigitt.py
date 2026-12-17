@@ -33,6 +33,42 @@ _CACHE_MISS: Any = object()
 _WCMATCH_FLAGS = wcmatch.glob.DOTGLOB | wcmatch.glob.GLOBSTAR
 
 
+def _folds_case_like_git(platform: str = sys.platform) -> bool:
+    """Whether paths and rules are compared as git compares them with ``core.ignorecase=true``.
+
+    ``git init`` turns that setting on where the file system ignores case, as macOS does by
+    default. git's configuration is not read, so the operating system decides. Windows is not
+    named here because wcmatch ignores case there itself (see :func:`_globs_ignore_case`).
+
+    >>> _folds_case_like_git("darwin"), _folds_case_like_git("linux")
+    (True, False)
+    """
+    return platform == "darwin"
+
+
+#: The one decision for this OS. The parsers and the functions that write rules take it as a
+#: parameter, so tests can check both ways on any OS.
+_FOLD_CASE = _folds_case_like_git()
+_ASCII_TO_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def _lower_ascii(text: str) -> str:
+    """*text* with ``A`` to ``Z`` in lower case and every other character as it is.
+
+    git folds bytes, so only ASCII letters have another case for it: ``str.lower`` and a regex that
+    ignores case would also make the Kelvin sign a ``k`` and join the two cases of an umlaut.
+
+    >>> _lower_ascii("Src/README.md")
+    'src/readme.md'
+    """
+    return text.lower() if text.isascii() else text.translate(_ASCII_TO_LOWER)
+
+
+def _as_compared(text: str, *, fold_case: bool) -> str:
+    """*text* as it is compared: in lower case when case is folded, unchanged otherwise."""
+    return _lower_ascii(text) if fold_case else text
+
+
 class _UserIgnoreDirs(BaseModel):
     """The environment variables that locate git's user-level ignore file, read once.
 
@@ -264,6 +300,10 @@ class IgnoreRule:
 
     A slotted dataclass (less memory, faster attribute access) with custom
     ordering/equality so rules compare by their string representation.
+
+    Where case is folded like git (macOS), ``pattern_glob`` is in lower case, its base directory
+    included, and is matched against the path in lower case; ``pattern_original`` is the rule line
+    as written.
     """
 
     pattern_glob: str
@@ -668,12 +708,17 @@ class _BaseParser:
     Memory note: the parser only ever holds the compiled rules (bounded by the
     number of patterns across the rule files), never a collection that grows
     with the number of matched paths.
+
+    ``fold_case`` compares paths and rules as git does with ``core.ignorecase=true``: rules are
+    written in lower case and a path is put into lower case before it is looked up. It is on by
+    default on macOS only. Off on Windows does not make case count there, since wcmatch ignores it.
     """
 
-    def __init__(self, dir_cache_max: int = _DIR_CACHE_MAX) -> None:
+    def __init__(self, dir_cache_max: int = _DIR_CACHE_MAX, *, fold_case: bool = _FOLD_CASE) -> None:
         #: cap of the directory-decision LRU (0 disables it); see config knob
         #: ``performance.dir_cache_max``.
         self._dir_cache_max = dir_cache_max
+        self._fold_case = fold_case
         self.rules: list[IgnoreRule] = list()
         # bounded LRU of directory -> pruning rule (or None). Lets the ancestor
         # walk reuse decisions for sibling paths that share a parent directory.
@@ -688,6 +733,8 @@ class _BaseParser:
 
     def _highest_rule_index(self, str_path: str, is_file: bool) -> int:
         """Position in ``rules`` of the last rule matching *str_path*, or -1."""
+        if self._fold_case:
+            str_path = _lower_ascii(str_path)
         rule_index = self._rule_index
         if rule_index is None or not rule_index.follows(self.rules):
             rule_index = self._rule_index = _RuleIndex(self.rules)
@@ -853,6 +900,7 @@ class _BaseParser:
                     path_base_dir=path_base_dir,
                     path_source_file=path_rule_file,
                     source_line_number=counter,
+                    fold_case=self._fold_case,
                 )
                 self.rules.extend(rules)
         self._invalidate_caches()
@@ -884,7 +932,7 @@ class _BaseParser:
             needs to be provided here
         """
         path_base_dir = self._expand_base_path(base_path=base_path)
-        rules = get_rules_from_git_pattern(git_pattern=pattern, path_base_dir=path_base_dir)
+        rules = get_rules_from_git_pattern(git_pattern=pattern, path_base_dir=path_base_dir, fold_case=self._fold_case)
         self.rules.extend(rules)
         self._invalidate_caches()
 
@@ -1095,8 +1143,8 @@ class IncludeParser(_BaseParser):
     pattern would otherwise keep.
     """
 
-    def __init__(self, dir_cache_max: int = _DIR_CACHE_MAX) -> None:
-        super().__init__(dir_cache_max=dir_cache_max)
+    def __init__(self, dir_cache_max: int = _DIR_CACHE_MAX, *, fold_case: bool = _FOLD_CASE) -> None:
+        super().__init__(dir_cache_max=dir_cache_max, fold_case=fold_case)
         # memo of directory -> highest (insertion-index, rule) matching that
         # directory or any of its ancestors; bounded LRU, like the ignore cache.
         self._keep_cache: OrderedDict[str, tuple[int, IgnoreRule] | None] = OrderedDict()
@@ -1180,6 +1228,11 @@ class IncludeParser(_BaseParser):
         self._descend_cache = globs
         return globs
 
+    def _leads_to_a_match(self, posix_directory: str) -> bool:
+        """Whether a path below *posix_directory* could match an include rule."""
+        compared = _as_compared(posix_directory, fold_case=self._fold_case)
+        return any(_globmatch(compared, descend_glob) for descend_glob in self._descend_globs())
+
     def match(self, file_path: PathLikeOrString, *, is_dir: bool | None = None) -> bool:
         """
         returns True if the path is kept by the include rules.
@@ -1213,11 +1266,7 @@ class IncludeParser(_BaseParser):
         posix = _posix_form(absolute)
         if self._keep_decision(posix, is_dir=is_dir):
             return True
-        if is_dir:
-            for descend_glob in self._descend_globs():
-                if _globmatch(posix, descend_glob):
-                    return True
-        return False
+        return is_dir and self._leads_to_a_match(posix)
 
     def shutil_include(self, base_dir: str, file_names: list[str]) -> set[str]:
         """
@@ -1228,7 +1277,6 @@ class IncludeParser(_BaseParser):
         Streams per directory; no structure that grows with the file count.
         """
         path_base_dir = self._expand_base_path(base_path=base_dir)
-        descend_globs = self._descend_globs()
         listing = _DirectoryListing(path_base_dir)
         prefix = _child_prefix(path_base_dir.as_posix())
         ignore_files: set[str] = set()
@@ -1237,7 +1285,7 @@ class IncludeParser(_BaseParser):
             is_dir = listing.is_dir(file)
             if self._keep_decision(full, is_dir=is_dir):
                 continue
-            if is_dir and any(_globmatch(full, descend_glob) for descend_glob in descend_globs):
+            if is_dir and self._leads_to_a_match(full):
                 continue
             ignore_files.add(file)
         return ignore_files
@@ -1248,9 +1296,11 @@ def get_rules_from_git_pattern(
     path_base_dir: pathlib.Path,
     path_source_file: pathlib.Path | None = None,
     source_line_number: int | None = None,
+    *,
+    fold_case: bool = _FOLD_CASE,
 ) -> list[IgnoreRule]:
     """
-    converts a git pattern to glob patterns
+    converts a git pattern to glob patterns; with *fold_case* they match a path in lower case
 
     >>> some_base_dir = pathlib.Path(__file__).parent.resolve()
 
@@ -1311,6 +1361,9 @@ def get_rules_from_git_pattern(
     >>> get_rules_from_git_pattern(git_pattern='test/**/', path_base_dir=pathlib.Path('/base_dir/'))
     [IgnoreRule(pattern_glob='/base_dir/test/**/*', ..., match_file=False, ...)]
 
+    >>> # with case folded, the glob is in lower case and the line stays as written
+    >>> get_rules_from_git_pattern('Build/', path_base_dir=pathlib.Path('/Base/'), fold_case=True)
+    [IgnoreRule(pattern_glob='/base/**/build', pattern_original='Build/', ...)]
 
     """
     emit_self_rule = True
@@ -1343,7 +1396,7 @@ def get_rules_from_git_pattern(
         if ends_in_lone_backslash(git_pattern):
             return list()
     match_anchored = get_match_anchored(git_pattern)
-    pattern_as_git_reads_it = _rewrite_like_git(git_pattern)
+    pattern_as_git_reads_it = _rewrite_like_git(git_pattern, fold_case=fold_case)
     if pattern_as_git_reads_it is None:
         return list()
     git_pattern = pattern_as_git_reads_it
@@ -1371,6 +1424,7 @@ def get_rules_from_git_pattern(
         source_file=path_source_file,
         source_line_number=source_line_number,
         emit_self_rule=emit_self_rule,
+        fold_case=fold_case,
     )
 
     return l_ignore_rules
@@ -1395,7 +1449,26 @@ _GIT_CHARACTER_CLASSES = frozenset(
 )
 
 
-def _bracket_items(git_pattern: str, start: int) -> _Bracket | None:
+def _range_items(low: str, high: str, *, fold_case: bool) -> list[tuple[str, str]]:
+    """The items the range *low* to *high* stands for, beginning with the one for *low* alone.
+
+    With case folded, the path is in lower case, and git tries each of its letters in upper case
+    too, for a range only: ``[A-C]`` matches ``b`` and ``[+-[]`` any letter, but ``[B]`` not ``b``.
+
+    >>> _range_items("a", "c", fold_case=False), _range_items("c", "a", fold_case=True)
+    ([('a', 'c')], [('c', 'c')])
+    >>> _range_items("+", "C", fold_case=True)
+    [('+', 'C'), ('a', 'c')]
+    """
+    if low > high:
+        return [(low, low)]
+    first, last = max(low, "A"), min(high, "Z")
+    if fold_case and first <= last:
+        return [(low, high), (first.lower(), last.lower())]
+    return [(low, high)]
+
+
+def _bracket_items(git_pattern: str, start: int, *, fold_case: bool = False) -> _Bracket | None:
     """
     Read the bracket expression opening at *start* the way git's wildmatch does.
 
@@ -1430,8 +1503,7 @@ def _bracket_items(git_pattern: str, start: int) -> _Bracket | None:
             previous = None
         elif char == "-" and previous is not None and git_pattern[index + 1 : index + 2] not in ("", "]"):
             high, index = _bracket_char(git_pattern, index + 1)
-            if previous <= high:
-                items[-1] = (previous, high)
+            items[-1:] = _range_items(previous, high, fold_case=fold_case)
             previous = None
         else:
             previous, index = _bracket_char(git_pattern, index)
@@ -1490,9 +1562,12 @@ def _bracket_text(negated: bool, items: tuple[tuple[str, str], ...]) -> str:
     return "[" + ("!" if negated else "") + body + "]"
 
 
-def _bracket_for_wcmatch(bracket: _Bracket, *, windows: bool) -> str | None:
+def _bracket_for_wcmatch(bracket: _Bracket, *, windows: bool, fold_case: bool) -> str | None:
     """The bracket written so wcmatch reads it as git does, ``None`` when nothing is left to match."""
     items = _without_char(bracket.items, "/")
+    if fold_case:
+        # git counts every letter as upper case then, and the path is in lower case
+        items = tuple(("[:", "[:lower:]") if item == ("[:", "[:upper:]") else item for item in items)
     if windows:
         items = _without_char(items, "\\")
     if not items and not bracket.negated:
@@ -1500,9 +1575,26 @@ def _bracket_for_wcmatch(bracket: _Bracket, *, windows: bool) -> str | None:
     return _bracket_text(bracket.negated, items)
 
 
-def rewrite_brackets_like_git(git_pattern: str, *, windows: bool = _WINDOWS_PATHS) -> str | None:
+def _escape_matches_nothing(escaped: str, *, windows: bool, fold_case: bool) -> bool:
+    """Whether a backslash before *escaped*, outside a bracket, keeps the pattern from matching any path.
+
+    A backslash on Windows: no name holds one. An upper-case letter with case folded: git lowers
+    the letters of the path and the plain letters of the pattern, but not an escaped one.
+
+    >>> _escape_matches_nothing("A", windows=False, fold_case=True)
+    True
+    >>> _escape_matches_nothing("A", windows=False, fold_case=False)
+    False
     """
-    Write every bracket so that wcmatch reads it as git does; the rest is kept as written.
+    return (windows and escaped == "\\") or (fold_case and "A" <= escaped <= "Z")
+
+
+def rewrite_brackets_like_git(
+    git_pattern: str, *, windows: bool = _WINDOWS_PATHS, fold_case: bool = _FOLD_CASE
+) -> str | None:
+    """
+    Write every bracket so that wcmatch reads it as git does; the rest is kept as written, or put
+    into lower case with *fold_case*, for a path in lower case.
 
     Each bracket is read as git's wildmatch reads it and written again with its special characters
     escaped, since wcmatch reads several spellings differently:
@@ -1522,7 +1614,8 @@ def rewrite_brackets_like_git(git_pattern: str, *, windows: bool = _WINDOWS_PATH
       wcmatch reads them as literal characters, or knows the class (``[:word:]``, ``[:ascii:]``).
 
     Returns ``None`` when the pattern can match no path, such as one with a bracket left with
-    nothing to match (``[/]``), one that is never closed, or one with an unknown class.
+    nothing to match (``[/]``), one that is never closed, one with an unknown class, or, with
+    *fold_case*, one with an escaped upper-case letter (see :func:`_escape_matches_nothing`).
 
     >>> rewrite_brackets_like_git('[d/]')
     '[d]'
@@ -1554,6 +1647,10 @@ def rewrite_brackets_like_git(git_pattern: str, *, windows: bool = _WINDOWS_PATH
     '[c]x'
     >>> rewrite_brackets_like_git('a\\\\\\\\b', windows=False), rewrite_brackets_like_git('a\\\\\\\\b', windows=True)
     ('a\\\\\\\\b', None)
+    >>> rewrite_brackets_like_git('Ab[C-D][B][[:upper:]]', fold_case=True)
+    'ab[C-Dc-d][B][[:lower:]]'
+    >>> rewrite_brackets_like_git('\\\\Ab', fold_case=True) is None
+    True
     """
     parts: list[str] = list()
     done = 0
@@ -1561,25 +1658,25 @@ def rewrite_brackets_like_git(git_pattern: str, *, windows: bool = _WINDOWS_PATH
     while index < len(git_pattern):
         char = git_pattern[index]
         if char == "\\":
-            if windows and git_pattern[index + 1 : index + 2] == "\\":
+            if _escape_matches_nothing(git_pattern[index + 1 : index + 2], windows=windows, fold_case=fold_case):
                 return None
             index += 2
             continue
         if char != "[":
             index += 1
             continue
-        bracket = _bracket_items(git_pattern, index)
-        rewritten = None if bracket is None else _bracket_for_wcmatch(bracket, windows=windows)
+        bracket = _bracket_items(git_pattern, index, fold_case=fold_case)
+        rewritten = None if bracket is None else _bracket_for_wcmatch(bracket, windows=windows, fold_case=fold_case)
         if bracket is None or rewritten is None:
             return None
-        parts.append(git_pattern[done:index])
+        parts.append(_as_compared(git_pattern[done:index], fold_case=fold_case))
         parts.append(rewritten)
         done = index = bracket.close + 1
-    parts.append(git_pattern[done:])
+    parts.append(_as_compared(git_pattern[done:], fold_case=fold_case))
     return "".join(parts)
 
 
-def _rewrite_like_git(git_pattern: str) -> str | None:
+def _rewrite_like_git(git_pattern: str, *, fold_case: bool = _FOLD_CASE) -> str | None:
     """Write a pattern so that wcmatch reads it as git does, ``None`` when it can match no path.
 
     The one leading ``/`` git takes off is taken off here. Brackets come first: the ``/`` in one
@@ -1588,7 +1685,7 @@ def _rewrite_like_git(git_pattern: str) -> str | None:
     >>> _rewrite_like_git('/a/[b/]/***'), _rewrite_like_git('//a')
     ('a/[b]/**', None)
     """
-    brackets_rewritten = rewrite_brackets_like_git(git_pattern)
+    brackets_rewritten = rewrite_brackets_like_git(git_pattern, fold_case=fold_case)
     if brackets_rewritten is None:
         return None
     slashes_rewritten = rewrite_slashes_like_git(brackets_rewritten.removeprefix("/"))
@@ -1742,6 +1839,7 @@ def create_rule_variations(
     is_negation_rule: bool,
     source_file: pathlib.Path | None,
     source_line_number: int | None,
+    fold_case: bool,
     emit_self_rule: bool = True,
 ) -> list[IgnoreRule]:
     """
@@ -1751,7 +1849,9 @@ def create_rule_variations(
 
     """
     # the directory is matched literally: "a[1]" must not act as a character class
-    str_path_base_dir = wcmatch.glob.escape(str(path_base_dir).replace("\\", "/"))
+    # git compares the directory of a .gitignore, and the work tree an absolute path lies in, as it
+    # compares names, so it is folded with the pattern
+    str_path_base_dir = wcmatch.glob.escape(_as_compared(str(path_base_dir).replace("\\", "/"), fold_case=fold_case))
     l_rules: list[IgnoreRule] = list()
 
     if match_anchored:

@@ -20,7 +20,16 @@ import pytest
 import wcmatch.glob  # type: ignore
 
 import igittigitt
-from igittigitt.igittigitt import _WCMATCH_FLAGS, IgnoreRule, _globmatch, _haystack, _required_literal, _scan_needle
+from igittigitt.igittigitt import (
+    _WCMATCH_FLAGS,
+    IgnoreRule,
+    _folds_case_like_git,
+    _globmatch,
+    _haystack,
+    _lower_ascii,
+    _required_literal,
+    _scan_needle,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -36,9 +45,10 @@ _NAMES = [
 ]  # fmt: skip
 
 
-def _reference_last_rule(rules: list[IgnoreRule], path: str, *, is_file: bool) -> IgnoreRule | None:
+def _reference_last_rule(rules: list[IgnoreRule], path: str, *, is_file: bool, fold_case: bool) -> IgnoreRule | None:
+    compared = _lower_ascii(path) if fold_case else path
     for rule in reversed(rules):
-        if (rule.match_file or not is_file) and _globmatch(path, rule.pattern_glob):
+        if (rule.match_file or not is_file) and _globmatch(compared, rule.pattern_glob):
             return rule
     return None
 
@@ -54,8 +64,8 @@ def _random_pattern(rnd: random.Random) -> str:
     return pattern
 
 
-def _random_parser(rnd: random.Random, base: Path) -> igittigitt.IgnoreParser:
-    parser = igittigitt.IgnoreParser()
+def _random_parser(rnd: random.Random, base: Path, *, fold_case: bool) -> igittigitt.IgnoreParser:
+    parser = igittigitt.IgnoreParser(fold_case=fold_case)
     for _ in range(rnd.randint(1, 14)):
         parser.add_rule(_random_pattern(rnd), base / rnd.choice(("", "", "a", "a/b")))
     return parser
@@ -65,30 +75,44 @@ def _random_path(rnd: random.Random, base: Path) -> str:
     return (base.joinpath(*(rnd.choice(_NAMES) for _ in range(rnd.randint(1, 4))))).as_posix()
 
 
-def test_the_index_finds_the_rule_a_reverse_scan_finds(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("platform", "folds"), [("darwin", True), ("linux", False), ("win32", False)])
+def test_case_is_folded_like_git_on_macos_only(platform: str, folds: bool) -> None:
+    # on Windows wcmatch ignores case itself
+    assert _folds_case_like_git(platform) is folds
+
+
+def test_only_ascii_letters_are_lowered() -> None:
+    assert _lower_ascii("A/Bc.TXT") == "a/bc.txt"
+    others = chr(0xC4) + chr(0x212A) + chr(0x130)
+    assert _lower_ascii("X" + others) == "x" + others
+
+
+@pytest.mark.parametrize("fold_case", [False, True])
+def test_the_index_finds_the_rule_a_reverse_scan_finds(tmp_path: Path, fold_case: bool) -> None:
     rnd = random.Random(20261130)
     compared = 0
     for _ in range(400):
-        parser = _random_parser(rnd, tmp_path)
+        parser = _random_parser(rnd, tmp_path, fold_case=fold_case)
         for _ in range(25):
             path = _random_path(rnd, tmp_path)
             for is_file in (True, False):
-                expected = _reference_last_rule(parser.rules, path, is_file=is_file)
+                expected = _reference_last_rule(parser.rules, path, is_file=is_file, fold_case=fold_case)
                 assert parser._last_matching_rule(path, is_file=is_file) is expected, (path, is_file)
                 compared += 1
     assert compared == 400 * 25 * 2
 
 
-def test_an_include_parser_keeps_what_a_reverse_scan_keeps(tmp_path: Path) -> None:
+@pytest.mark.parametrize("fold_case", [False, True])
+def test_an_include_parser_keeps_what_a_reverse_scan_keeps(tmp_path: Path, fold_case: bool) -> None:
     rnd = random.Random(7)
     for _ in range(200):
         patterns = [(_random_pattern(rnd), tmp_path / rnd.choice(("", "a"))) for _ in range(rnd.randint(1, 10))]
-        parser = igittigitt.IncludeParser()
+        parser = igittigitt.IncludeParser(fold_case=fold_case)
         for pattern, base in patterns:
             parser.add_rule(pattern, base)
         for _ in range(20):
             path = _random_path(rnd, tmp_path)
-            expected = _reference_last_rule(parser.rules, path, is_file=True)
+            expected = _reference_last_rule(parser.rules, path, is_file=True, fold_case=fold_case)
             found = parser._highest_match(path, is_file=True)
             assert (found[1] if found else None) is expected, path
 

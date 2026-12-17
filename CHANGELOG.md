@@ -8,6 +8,17 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Changed
+
+- **On macOS rules ignore case**, as git does there by default: `git init` sets `core.ignorecase` to
+  true on a file system that ignores case. `*.log` now matches `A.LOG` and `Build/` matches `build`,
+  in `IgnoreParser`, `IncludeParser`, `igittigitt check` and `igittigitt filter`, so a tree with such
+  names can have more ignored (or, in include mode, more kept) paths than before. `pattern_glob` of
+  a rule is in lower case there; `pattern_original` is the line as written. igittigitt reads no git
+  configuration: a repository whose `core.ignorecase` differs from that default (on a case-sensitive
+  APFS volume, or set by hand) still gets the operating system's answer. Linux and Windows behave as
+  before.
+
 ### Documentation
 
 - `scripts/compare_git_compat.py` measures the README's "Git compatibility" table again and names
