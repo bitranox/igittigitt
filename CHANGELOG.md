@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-17
+
 ### Added
 
 - `IgnoreParser` and `IncludeParser` take `fold_case`: `True` ignores case as git does with
