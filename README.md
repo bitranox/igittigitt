@@ -259,6 +259,22 @@ parser.parse_rule_files(base_dir="src_tree")
 shutil.copytree("src_tree", "dst_tree", ignore=parser.shutil_ignore)
 ```
 
+### Upper and lower case
+
+On Linux case counts: `*.log` does not match `A.LOG`. On macOS and Windows case is ignored, as in
+git, where `git init` sets `core.ignorecase` to true if the file system ignores case: `*.log`
+matches `A.LOG` and `Build/` matches a directory `build`. The directory a rule file lies in is
+compared the same way.
+
+On macOS the result is git's in the details too. Only the letters `A` to `Z` have another case, so a
+rule with an umlaut matches only the case it is written in. A single upper-case letter in a bracket
+(`[A]`) or behind a backslash (`\A`) matches nothing, while a range (`[A-C]`) and `[[:upper:]]` match
+letters of either case.
+
+igittigitt reads no git configuration, so the operating system decides, not the repository. In a
+repository whose `core.ignorecase` differs from that default (on a case-sensitive APFS volume, or
+set by hand), git and igittigitt disagree about names that differ only in case.
+
 ### Spaces, backslashes and comments in rule lines
 
 A rule line is read exactly as git reads it. Git cuts only the final run of *unescaped* spaces;

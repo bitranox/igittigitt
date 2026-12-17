@@ -39,6 +39,24 @@ wildmatch, so `get_rules_from_git_pattern` rewrites them first:
 The anchoring decision (`get_match_anchored`) is taken before these rewrites, so the `/` inside
 `[d/]` still anchors the pattern to its rule file's directory, as in git.
 
+### Upper and lower case
+
+git ignores case when `core.ignorecase` is true, which `git init` sets on a file system that ignores
+case. igittigitt does not read git's configuration; the operating system decides.
+
+- On macOS the parsers fold case as git does (`fold_case`, whose default comes from
+  `_folds_case_like_git`). A rule is written in lower case when it is read, its base directory
+  included, and `_highest_rule_index` and `_leads_to_a_match`, the two places every path goes
+  through, put the path into lower case. Everything after that compares case exactly.
+- Only `A` to `Z` are folded, since git folds bytes. wcmatch's own flag is not used for this: a regex
+  that ignores case also joins the two cases of an umlaut, and the Kelvin sign and `k`.
+- wildmatch lowers the letters of the path and the plain letters of the pattern, and nothing else.
+  An escaped upper-case letter (`\A`) therefore makes the pattern match no path, and a single one in
+  a bracket (`[A]`) matches nothing. For a range it also tries the letter in upper case, so `[A-C]`
+  is written with `a-c` beside it, and `[[:upper:]]` counts every letter.
+- On Windows wcmatch ignores case itself, and `fold_case` stays off. That differs from git in the
+  details above: there `[A]` matches `a`, and a rule with an umlaut matches both cases of it.
+
 ### Runs of asterisks
 
 git's wildmatch treats any run of two or more asterisks that fills a whole path segment
