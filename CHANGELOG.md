@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.8.1] - 2026-12-20
+
 ### Fixed
 
 - **On Windows case is folded as git folds it**, as on macOS: `fold_case` is on by default there.
