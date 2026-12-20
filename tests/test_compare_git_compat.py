@@ -99,7 +99,7 @@ def test_one_system_s_run_checks_only_its_own_rows(compare: ModuleType) -> None:
 @pytest.mark.parametrize(
     ("published", "edited", "finding"),
     [
-        ("on 34 cases (67 paths)", "on 33 cases (67 paths)", "the text does not say 'on 34 cases (67 paths)'"),
+        ("on 40 cases (73 paths)", "on 39 cases (73 paths)", "the text does not say 'on 40 cases (73 paths)'"),
         ("| `[d/]` ", "| `[q/]` ", "[q/] on d/f (Linux): no case measures this row"),
         # The same word without the red markup: the cell no longer shows that it differs from git.
         (
@@ -213,5 +213,5 @@ def test_the_published_table_matches_a_fresh_measurement() -> None:
 
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)["data"]
-    assert len(data["measurements"]) == 67
+    assert len(data["measurements"]) == 73
     assert data["stale_readme"] == []

@@ -69,14 +69,14 @@ versions.
 ### Git compatibility
 
 Checked against `git check-ignore --no-index` on Linux, Windows and macOS, each with git as
-`git init` sets it up there, on 34 cases (67 paths) chosen to probe known differences: excluded
+`git init` sets it up there, on 40 cases (73 paths) chosen to probe known differences: excluded
 parent directories, `***`, a plain directory name, whether a path counts as a directory (git takes
 a path as a directory when it ends in `/` or is a directory on disk, never a symlink to one),
 bracket expressions (`[...]`) that list a `/`, hold a reversed range or a character class, or are
-never closed, lines ending in `\/`, and lines with an empty path segment (`//`). igittigitt matched
-git on every path on all three systems, and each library gave the same answers on all three. The
-table shows a selection of the cases where another library differs, one row per system, with each
-answer that differs from git in red;
+never closed, lines ending in `\/`, lines with an empty path segment (`//`), and upper and lower
+case. igittigitt matched git on every path on all three systems. The table shows a selection of
+the cases where another library differs, and the case rows, one row per system, with each answer
+that differs from git in red;
 [`scripts/compare_git_compat.py`](https://github.com/bitranox/igittigitt/blob/master/scripts/compare_git_compat.py)
 holds all of them and measures them again on the system it runs on:
 
@@ -142,6 +142,24 @@ holds all of them and measures them again on the system it runs on:
 | `//a`                           | `a`                                  | Linux   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 |                                 |                                      | Windows | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 |                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| `*.log`                         | `A.LOG`                              | Linux   | not ignored | not ignored | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+| `[A]x`                          | `ax`                                 | Linux   | not ignored | not ignored | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         |
+| `[AB]x`                         | `bx`                                 | Linux   | not ignored | not ignored | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         |
+| `x[!A]`                         | `xa`                                 | Linux   | ignored     | ignored     | ignored                             | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | ignored                             | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | ignored                             |
+| `\Ax`                           | `ax`                                 | Linux   | not ignored | not ignored | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         |
+| `Ä.txt`                         | `ä.txt`                              | Linux   | not ignored | not ignored | not ignored                         | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         |
 
 The `build/keep.txt` and `a/b/c.txt` rows are git's rule that a file cannot be re-included when
 a parent directory is excluded. A bracket expression never matches `/` in git, but its other
@@ -152,6 +170,13 @@ has already compared `c` on its own, so the bracket matches `-` and `c`. git tak
 path. git gives up on the whole pattern when a `[` is never closed (an escaped `\]` does not close
 it) or when it does not know the character class, so `a[b`, `[c\]`, `!g[h` and `[[:foo:]]` match
 no path. It takes only one leading `/` off `//a`, and no path starts with the `/` that is left.
+
+Only the case rows differ between the systems: `git init` turns `core.ignorecase` on for Windows
+and macOS, so there git ignores case, and pathspec and gitignore_parser, which compare case
+everywhere, do not. Where git ignores case it still does not fold a capital letter inside a
+bracket or after a backslash, and it folds only the letters `A` to `Z`: `[A]x`, `[AB]x` and `\Ax`
+do not match their lower-case names, `x[!A]` matches `xa`, and `Ä.txt` does not match `ä.txt`.
+Every library answers those rows the same on every system.
 
 *error* means the library raises an exception: pathspec when it reads the rules `[-c-a]` and
 `foo\/`, gitignore_parser when it reads `[/]` and when it matches a path against `src/[!/]` or

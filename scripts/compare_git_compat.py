@@ -165,6 +165,15 @@ CASES = (
     Case(("a//b",), ("a/b",)),
     Case(("/",), ("a", "d/f"), asked=("a", "d", "d/f")),
     Case((r"**\/b",), ("b", "x/b")),
+    # Upper and lower case: git ignores case where `git init` sets core.ignorecase (Windows,
+    # macOS), and then folds only the letters A to Z.
+    Case(("*.log",), ("A.LOG",)),
+    Case(("[A]x",), ("ax",)),
+    Case(("[AB]x",), ("bx",)),
+    Case(("x[!A]",), ("xa",)),
+    Case((r"\Ax",), ("ax",)),
+    # Kept ASCII: the letters are A and a with a diaeresis.
+    Case((chr(0xC4) + ".txt",), (chr(0xE4) + ".txt",)),
 )
 
 
