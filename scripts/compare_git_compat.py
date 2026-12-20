@@ -10,7 +10,14 @@
 Run it with ``uv run scripts/compare_git_compat.py``: uv installs this checkout of igittigitt and
 the two other libraries at the versions the README names into an environment of their own. Every
 case of ``CASES`` is laid out on disk, each path is put to git and to the three libraries, and the
-answers are compared with the table README.md publishes.
+answers are compared with the rows README.md publishes for the operating system the run is on.
+
+The table has one row per case and operating system (Linux, Windows, macOS), and one run measures
+only its own. ``--json`` writes a run's measurements; ``--write-readme`` takes the JSON of one run
+on each operating system and rewrites the table's answers from them, keeping its cases.
+
+git is run as ``git init`` leaves it on each system, so it ignores case on Windows and macOS: the
+table shows what a user of that system gets.
 
 Exit codes: 0 igittigitt answers like git and the README is current, 1 it does not or the README
 is stale, 2 the comparison could not run.
@@ -39,6 +46,12 @@ if TYPE_CHECKING:
 
 README = Path(__file__).resolve().parent.parent / "README.md"
 LIBRARIES = ("igittigitt", "pathspec", "gitignore_parser")
+#: The operating systems of the table, in the order of its rows.
+SYSTEMS = ("Linux", "Windows", "macOS")
+_SYSTEM_OF_PLATFORM = {"linux": "Linux", "win32": "Windows", "darwin": "macOS"}
+HEADER = ("Rules", "Path", "OS", "git", *LIBRARIES)
+#: The header row and the separator row below it.
+_HEADER_LINES = 2
 EXIT_OK, EXIT_DIFFERS, EXIT_CANNOT_RUN = 0, 1, 2
 
 
@@ -73,10 +86,11 @@ class Case:
 
 @dataclass(frozen=True)
 class Measurement:
-    """The four answers for one path under one ``.gitignore``."""
+    """The four answers for one path under one ``.gitignore`` on one operating system."""
 
     rules: tuple[str, ...]
     path: str
+    system: str
     git: Answer
     igittigitt: Answer
     pathspec: Answer
@@ -87,14 +101,33 @@ class Measurement:
         """The answers in the order of the table's columns."""
         return (self.git, self.igittigitt, self.pathspec, self.gitignore_parser)
 
+    @classmethod
+    def from_json(cls, record: dict[str, object]) -> Measurement:
+        """A measurement as ``--json`` wrote it.
+
+        Raises:
+            ValueError: The record is not one, or names an unknown system or answer.
+        """
+        rules, path, system = record.get("rules"), record.get("path"), record.get("system")
+        if not isinstance(rules, list) or not isinstance(path, str) or system not in SYSTEMS:
+            raise ValueError(f"not a measurement: {record!r}")
+        answers = [Answer(str(record.get(name))) for name in ("git", *LIBRARIES)]
+        return cls(tuple(str(rule) for rule in cast("list[object]", rules)), path, str(system), *answers)
+
 
 @dataclass(frozen=True)
 class ReadmeRow:
-    """One row of the published table, with each cell as the README writes it."""
+    """One row of the published table, with each cell as the README writes it.
+
+    A row that leaves Rules and Path empty continues the case of the row above it.
+    """
 
     rules: tuple[str, ...]
     paths: tuple[str, ...]
+    system: str
     cells: tuple[str, ...]
+    rules_cell: str
+    path_cell: str
 
 
 CASES = (
@@ -171,6 +204,21 @@ def load_competitors() -> Competitors:
     )
 
 
+def current_system(platform: str = sys.platform) -> str:
+    """The table's name for the operating system *platform* names.
+
+    Raises:
+        RuntimeError: The table has no rows for it.
+
+    >>> current_system("linux"), current_system("win32"), current_system("darwin")
+    ('Linux', 'Windows', 'macOS')
+    """
+    system = _SYSTEM_OF_PLATFORM.get(platform)
+    if system is None:
+        raise RuntimeError(f"the table has no rows for {platform}")
+    return system
+
+
 def _git_env() -> dict[str, str]:
     """The environment for git, without any setting of the user or the machine."""
     inherited = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
@@ -180,7 +228,7 @@ def _git_env() -> dict[str, str]:
 def _git_answer(root: Path, path: str) -> Answer:
     # One path per call: git check-ignore exits 1 when it ignores none of the paths it read.
     result = subprocess.run(
-        ["/usr/bin/env", "git", "check-ignore", "--no-index", "--stdin", "-z"],
+        ["git", "check-ignore", "--no-index", "--stdin", "-z"],  # noqa: S607 - git is found on PATH: no absolute path names it on every OS
         cwd=root,
         env=_git_env(),
         input=path.encode(),
@@ -201,7 +249,12 @@ def _answer(ask: Callable[[], bool]) -> Answer:
 
 
 def _lay_out(case: Case, root: Path) -> None:
-    subprocess.run(["/usr/bin/env", "git", "init", "-q"], cwd=root, env=_git_env(), check=True)
+    subprocess.run(
+        ["git", "init", "-q"],  # noqa: S607 - git is found on PATH: no absolute path names it on every OS
+        cwd=root,
+        env=_git_env(),
+        check=True,
+    )
     (root / ".gitignore").write_text("\n".join(case.rules) + "\n", encoding="utf-8")
     for name in case.files:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -210,10 +263,12 @@ def _lay_out(case: Case, root: Path) -> None:
         (root / name).symlink_to(target, target_is_directory=True)
 
 
-def measure(case: Case, competitors: Competitors) -> Iterator[Measurement]:
+def measure(case: Case, competitors: Competitors, system: str) -> Iterator[Measurement]:
     """Lay the case out in a temporary repository and ask all four tools about each path."""
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        # Resolved: the temporary directory sits behind a symlink on macOS (/var) and may be
+        # written in short 8.3 form on Windows; a library must not be judged on that spelling.
+        root = Path(tmp).resolve()
         _lay_out(case, root)
         rule_file = root / ".gitignore"
 
@@ -226,12 +281,13 @@ def measure(case: Case, competitors: Competitors) -> Iterator[Measurement]:
             return competitors.git_ignore_spec.from_lines(case.rules).match_file(path)
 
         def ask_gitignore_parser(path: str) -> bool:
-            return competitors.parse_gitignore(str(rule_file), base_dir=tmp)(str(root / path))
+            return competitors.parse_gitignore(str(rule_file), base_dir=str(root))(str(root / path))
 
         for path in case.paths:
             yield Measurement(
                 rules=case.rules,
                 path=path,
+                system=system,
                 git=_git_answer(root, path),
                 igittigitt=_answer(lambda path=path: ask_igittigitt(path)),
                 pathspec=_answer(lambda path=path: ask_pathspec(path)),
@@ -239,29 +295,61 @@ def measure(case: Case, competitors: Competitors) -> Iterator[Measurement]:
             )
 
 
-def readme_rows(text: str) -> list[ReadmeRow]:
-    """Read the rows of the "Git compatibility" table.
+def _table_lines(text: str) -> tuple[str, str, list[str]]:
+    """The text before the table, after it, and the table's lines.
 
     Raises:
         ValueError: The section or its table is not there.
     """
-    _, found, rest = text.partition("### Git compatibility\n")
-    lines = [line for line in rest.partition("\n### ")[0].splitlines() if line.startswith("| `")]
-    if not found or not lines:
+    head, found, rest = text.partition("### Git compatibility\n")
+    section, sep, tail = rest.partition("\n### ")
+    lines = section.split("\n")
+    start = next((index for index, line in enumerate(lines) if line.startswith("|")), None)
+    if not found or start is None:
         raise ValueError("README.md has no 'Git compatibility' table")
-    return [_readme_row(line) for line in lines]
+    end = start
+    while end < len(lines) and lines[end].startswith("|"):
+        end += 1
+    before = head + found + "\n".join(lines[:start]) + "\n"
+    after = "\n" + "\n".join(lines[end:]) + sep + tail
+    return before, after, lines[start:end]
 
 
-def _readme_row(line: str) -> ReadmeRow:
-    rules, paths, *cells = (cell.strip() for cell in line.strip().strip("|").split("|"))
-    # The path cell may go on with a remark ("`build`, a directory on disk"), which can itself hold
-    # code spans, so only the leading run of code spans names paths.
-    named = re.match(r"`[^`]+`(?:, `[^`]+`)*", paths)
-    return ReadmeRow(
-        rules=tuple(re.findall(r"`([^`]+)`", rules)),
-        paths=tuple(re.findall(r"`([^`]+)`", named.group() if named else "")),
-        cells=tuple(cells),
-    )
+def _split_row(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def readme_rows(text: str) -> list[ReadmeRow]:
+    """Read the rows of the "Git compatibility" table.
+
+    Raises:
+        ValueError: The section or its table is not there, its header is not the expected one, or a
+            row continues no case.
+    """
+    _, _, lines = _table_lines(text)
+    if len(lines) <= _HEADER_LINES or tuple(_split_row(lines[0])) != HEADER:
+        raise ValueError("README.md has no 'Git compatibility' table with the columns " + ", ".join(HEADER))
+    rows: list[ReadmeRow] = []
+    for line in lines[_HEADER_LINES:]:
+        rules_cell, path_cell, system, *cells = _split_row(line)
+        if not rules_cell:
+            if not rows:
+                raise ValueError(f"the first row of the table names no rules: {line}")
+            rules_cell, path_cell = rows[-1].rules_cell, rows[-1].path_cell
+        # The path cell may go on with a remark ("`build`, a directory on disk"), which can itself
+        # hold code spans, so only the leading run of code spans names paths.
+        named = re.match(r"`[^`]+`(?:, `[^`]+`)*", path_cell)
+        rows.append(
+            ReadmeRow(
+                rules=tuple(re.findall(r"`([^`]+)`", rules_cell)),
+                paths=tuple(re.findall(r"`([^`]+)`", named.group() if named else "")),
+                system=system,
+                cells=tuple(cells),
+                rules_cell=rules_cell,
+                path_cell=path_cell,
+            )
+        )
+    return rows
 
 
 def expected_cells(measured: Measurement) -> tuple[str, ...]:
@@ -272,17 +360,34 @@ def expected_cells(measured: Measurement) -> tuple[str, ...]:
     )
 
 
+def _counts(measurements: Sequence[Measurement]) -> str:
+    """The cases and paths of one system's run, as the README's text states them."""
+    one_system = [m for m in measurements if m.system == measurements[0].system] if measurements else []
+    return f"on {len({m.rules for m in one_system})} cases ({len(one_system)} paths)"
+
+
 def stale_readme(text: str, measurements: Sequence[Measurement]) -> list[str]:
-    """Say where the published section disagrees with the measurements, one line per finding."""
-    by_key = {(m.rules, m.path): m for m in measurements}
+    """Say where the published section disagrees with the measurements, one line per finding.
+
+    Only the rows of the systems measured are compared; every case must have one row per system.
+    """
+    by_key = {(m.rules, m.path, m.system): m for m in measurements}
+    measured_systems = {m.system for m in measurements}
     findings: list[str] = []
-    counts = f"on {len({m.rules for m in measurements})} cases ({len(measurements)} paths)"
+    counts = _counts(measurements)
     if counts not in text:
         findings.append(f"the text does not say '{counts}'")
-    for row in readme_rows(text):
+    rows = readme_rows(text)
+    for rules_cell, path_cell in dict.fromkeys((row.rules_cell, row.path_cell) for row in rows):
+        systems = tuple(row.system for row in rows if (row.rules_cell, row.path_cell) == (rules_cell, path_cell))
+        if systems != SYSTEMS:
+            findings.append(f"{rules_cell} on {path_cell}: rows for {', '.join(systems)}, not {', '.join(SYSTEMS)}")
+    for row in rows:
+        if row.system not in measured_systems:
+            continue
         for path in row.paths:
-            name = f"{' then '.join(row.rules)} on {path}"
-            measured = by_key.get((row.rules, path))
+            name = f"{' then '.join(row.rules)} on {path} ({row.system})"
+            measured = by_key.get((row.rules, path, row.system))
             if measured is None:
                 findings.append(f"{name}: no case measures this row")
             elif row.cells != expected_cells(measured):
@@ -290,10 +395,72 @@ def stale_readme(text: str, measurements: Sequence[Measurement]) -> list[str]:
     return findings
 
 
+def _format_table(rows: Sequence[Sequence[str]]) -> list[str]:
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+    lines = [
+        "| " + " | ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)) + " |" for row in rows
+    ]
+    lines.insert(1, "|" + "|".join("-" * (width + 2) for width in widths) + "|")
+    return lines
+
+
+def rewrite_readme(text: str, measurements: Sequence[Measurement]) -> str:
+    """The README with the table's answers taken from *measurements*, one row per case and system.
+
+    The cases stay those the README shows; the measurements must cover every system.
+
+    Raises:
+        ValueError: A system has no measurements, a row's case was not measured, or the paths of one
+            row differ in their answers on one system.
+    """
+    missing = [system for system in SYSTEMS if system not in {m.system for m in measurements}]
+    if missing:
+        raise ValueError(f"no measurements for {', '.join(missing)}")
+    by_key = {(m.rules, m.path, m.system): m for m in measurements}
+    before, after, _ = _table_lines(text)
+    table: list[tuple[str, ...]] = [HEADER]
+    for case in dict.fromkeys((row.rules, row.paths, row.rules_cell, row.path_cell) for row in readme_rows(text)):
+        rules, paths, rules_cell, path_cell = case
+        for system in SYSTEMS:
+            found = [by_key.get((rules, path, system)) for path in paths]
+            if None in found:
+                raise ValueError(f"{rules_cell} on {path_cell}: not measured on {system}")
+            cells = {expected_cells(cast("Measurement", m)) for m in found}
+            if len(cells) != 1:
+                raise ValueError(f"{rules_cell} on {path_cell}: the paths differ on {system}")
+            first = system == SYSTEMS[0]
+            table.append((rules_cell if first else "", path_cell if first else "", system, *cells.pop()))
+    return before + "\n".join(_format_table(table)) + after
+
+
+def load_measurements(files: Sequence[Path]) -> list[Measurement]:
+    """The measurements of ``--json`` runs, one file per system.
+
+    Raises:
+        ValueError: A file is no successful run, or two files are of the same system.
+        OSError: A file cannot be read.
+    """
+    measurements: list[Measurement] = []
+    for file in files:
+        loaded: object = json.loads(file.read_text(encoding="utf-8"))
+        envelope = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
+        data = envelope.get("data")
+        if not isinstance(data, dict) or envelope.get("ok") is not True:
+            raise ValueError(f"{file}: not the JSON of a successful run")
+        records = cast("dict[str, object]", data).get("measurements")
+        if not isinstance(records, list):
+            raise ValueError(f"{file}: no measurements")
+        read = [Measurement.from_json(cast("dict[str, object]", record)) for record in cast("list[object]", records)]
+        if any(m.system in {earlier.system for earlier in measurements} for m in read[:1]):
+            raise ValueError(f"{file}: a second run on {read[0].system}")
+        measurements.extend(read)
+    return measurements
+
+
 def _report(measurements: Sequence[Measurement], stale: Sequence[str]) -> str:
-    lines = [f"{'rules':34} {'path':30} {'git':12} " + " ".join(f"{name:16}" for name in LIBRARIES)]
+    lines = [f"{'rules':34} {'path':30} {'os':8} {'git':12} " + " ".join(f"{name:16}" for name in LIBRARIES)]
     lines += [
-        f"{' | '.join(m.rules):34} {m.path:30} {m.git.value:12} "
+        f"{' | '.join(m.rules):34} {m.path:30} {m.system:8} {m.git.value:12} "
         + " ".join(f"{cell.value + ('' if cell is m.git else ' *'):16}" for cell in m.cells[1:])
         for m in measurements
     ]
@@ -302,7 +469,7 @@ def _report(measurements: Sequence[Measurement], stale: Sequence[str]) -> str:
         "",
         "* differs from git",
         " ".join(f"{name} {version(name)}" for name in LIBRARIES),
-        f"{len(CASES)} cases, {len(measurements)} paths, igittigitt differs from git on {differs}",
+        f"{len(measurements)} answers, igittigitt differs from git on {differs}",
         *(f"README.md is stale: {finding}" for finding in stale),
     ]
     return "\n".join(line.rstrip() for line in lines) + "\n"
@@ -318,23 +485,39 @@ def _envelope(measurements: Sequence[Measurement], stale: Sequence[str], error: 
     return json.dumps({"ok": error is None, "command": "compare", "data": data, "skipped": []}, indent=2) + "\n"
 
 
-def _require_posix() -> None:
-    # A function of its own: a type checker run for Windows would otherwise take the rest of main
-    # for unreachable and report what it calls as unused.
-    if os.name != "posix":
-        raise RuntimeError("the cases need file names and symlinks that only a POSIX system allows")
+def _run(write_from: Sequence[Path]) -> tuple[list[Measurement], list[str]]:
+    if write_from:
+        measurements = load_measurements(write_from)
+        README.write_text(rewrite_readme(README.read_text(encoding="utf-8"), measurements), encoding="utf-8")
+    else:
+        competitors = load_competitors()
+        system = current_system()
+        measurements = [m for case in CASES for m in measure(case, competitors, system)]
+    try:
+        stale = stale_readme(README.read_text(encoding="utf-8"), measurements)
+    except ValueError as exc:
+        # The measurements still count: a table that cannot be read is a stale README, and the
+        # --json output of this run is what rewrites it.
+        stale = [str(exc)]
+    return measurements, stale
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the comparison and print it."""
+    """Run the comparison, or rewrite the table from runs on each system, and print the result."""
     parser = argparse.ArgumentParser(description="Measure the README's git compatibility table against git.")
     parser.add_argument("--json", action="store_true", help="print one JSON object instead of the table")
-    as_json = cast("bool", parser.parse_args(argv).json)
+    parser.add_argument(
+        "--write-readme",
+        nargs="+",
+        type=Path,
+        default=[],
+        metavar="RUN_JSON",
+        help="rewrite the table's answers from the --json output of one run on each of Linux, Windows and macOS",
+    )
+    args = parser.parse_args(argv)
+    as_json = cast("bool", args.json)
     try:
-        _require_posix()
-        competitors = load_competitors()
-        measurements = [m for case in CASES for m in measure(case, competitors)]
-        stale = stale_readme(README.read_text(encoding="utf-8"), measurements)
+        measurements, stale = _run(cast("list[Path]", args.write_readme))
     except (ImportError, OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
         sys.stderr.write(f"cannot compare: {exc}\n")
         if as_json:

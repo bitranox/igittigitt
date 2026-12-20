@@ -3,7 +3,7 @@
 ``_RuleIndex`` looks most rules up by the path's last segment instead of testing every rule, and
 discovery no longer walks into excluded directories. Both are speed changes only: the reference
 here is the scan the parsers used before, the last rule whose glob matches the path, and every
-answer must equal it. On Windows the globs ignore case, so the same tests cover that branch there.
+answer must equal it.
 """
 
 from __future__ import annotations
@@ -25,10 +25,8 @@ from igittigitt.igittigitt import (
     IgnoreRule,
     _folds_case_like_git,
     _globmatch,
-    _haystack,
     _lower_ascii,
     _required_literal,
-    _scan_needle,
 )
 
 if TYPE_CHECKING:
@@ -75,9 +73,8 @@ def _random_path(rnd: random.Random, base: Path) -> str:
     return (base.joinpath(*(rnd.choice(_NAMES) for _ in range(rnd.randint(1, 4))))).as_posix()
 
 
-@pytest.mark.parametrize(("platform", "folds"), [("darwin", True), ("linux", False), ("win32", False)])
-def test_case_is_folded_like_git_on_macos_only(platform: str, folds: bool) -> None:
-    # on Windows wcmatch ignores case itself
+@pytest.mark.parametrize(("platform", "folds"), [("darwin", True), ("linux", False), ("win32", True)])
+def test_case_is_folded_like_git_on_macos_and_windows(platform: str, folds: bool) -> None:
     assert _folds_case_like_git(platform) is folds
 
 
@@ -151,25 +148,31 @@ _PROPERTY_NAMES = [
 ]  # fmt: skip
 
 
-@pytest.mark.parametrize("case_insensitive", [False, True])
-def test_a_path_the_regex_matches_holds_the_required_literal(case_insensitive: bool) -> None:
+def test_a_path_the_regex_matches_holds_the_required_literal() -> None:
     """The scan skips a rule's regex when the path lacks its literal; that may never skip a real match."""
     # the base holds no letter a needle can be: under "/base/" a needle "s" is always found
-    # name the case mode in both arms: wcmatch ignores case by default on Windows, so a bare
-    # "no IGNORECASE" there still builds a case-insensitive regex
-    flags = _WCMATCH_FLAGS | (wcmatch.glob.IGNORECASE if case_insensitive else wcmatch.glob.CASE)
     rnd = random.Random(1130)
     matched = 0
     for _ in range(6000):
         glob = "/q/" + "/".join(rnd.choice(_PROPERTY_SEGMENTS) for _ in range(rnd.randint(1, 3)))
         path = "/q/" + "/".join(rnd.choice(_PROPERTY_NAMES) for _ in range(rnd.randint(1, 3)))
-        if re.compile(wcmatch.glob.translate([glob], flags=flags)[0][0]).match(path) is None:
+        if not _globmatch(path, glob):
             continue
         matched += 1
-        needle = _scan_needle(glob, case_insensitive)
-        haystack = _haystack(path, case_insensitive)
-        assert not needle or haystack is None or needle in haystack, (glob, path)
+        needle = _required_literal(glob)
+        assert needle in path, (glob, path)
     assert matched > 150
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_the_globs_compare_case_on_every_os(windows: bool) -> None:
+    # wcmatch ignores case on Windows unless told otherwise, and folds more letters than git does
+    # (the Kelvin sign as a k); case is folded like git by fold_case, before the globs see a path.
+    flags = _WCMATCH_FLAGS | (wcmatch.glob.FORCEWIN if windows else wcmatch.glob.FORCEUNIX)
+    regex = re.compile(wcmatch.glob.translate(["kelvin"], flags=flags)[0][0])
+    assert regex.match("kelvin") is not None
+    assert regex.match("KELVIN") is None
+    assert regex.match(chr(0x212A) + "elvin") is None
 
 
 def test_a_rule_added_after_a_match_is_seen(tmp_path: Path) -> None:

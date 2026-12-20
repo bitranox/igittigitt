@@ -68,38 +68,80 @@ versions.
 
 ### Git compatibility
 
-Checked against `git check-ignore --no-index` on Linux, on 34 cases (67 paths) chosen to
-probe known differences: excluded parent directories, `***`, a plain directory name, whether a path
-counts as a directory (git takes a path as a directory when it ends in `/` or is a directory on
-disk, never a symlink to one), bracket expressions (`[...]`) that list a `/`, hold a reversed
-range or a character class, or are never closed, lines ending in `\/`, and lines with an empty path
-segment (`//`). igittigitt matched git on every path. The table shows a selection of the cases where
-another library differs, with each answer that differs from git in red;
+Checked against `git check-ignore --no-index` on Linux, Windows and macOS, each with git as
+`git init` sets it up there, on 34 cases (67 paths) chosen to probe known differences: excluded
+parent directories, `***`, a plain directory name, whether a path counts as a directory (git takes
+a path as a directory when it ends in `/` or is a directory on disk, never a symlink to one),
+bracket expressions (`[...]`) that list a `/`, hold a reversed range or a character class, or are
+never closed, lines ending in `\/`, and lines with an empty path segment (`//`). igittigitt matched
+git on every path on all three systems, and each library gave the same answers on all three. The
+table shows a selection of the cases where another library differs, one row per system, with each
+answer that differs from git in red;
 [`scripts/compare_git_compat.py`](https://github.com/bitranox/igittigitt/blob/master/scripts/compare_git_compat.py)
-holds all of them and measures them again:
+holds all of them and measures them again on the system it runs on:
 
-| Rules                           | Path                                 | git         | igittigitt  | pathspec                            | gitignore_parser                    |
-|---------------------------------|--------------------------------------|-------------|-------------|-------------------------------------|-------------------------------------|
-| `.venv`                         | `.venv/Lib/site-packages/m.py`       | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
-| `x/***/y`                       | `x/y`, `x/a/b/y`                     | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
-| `build/` then `!build/keep.txt` | `build/keep.txt`                     | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
-| `/a/` then `!/a/b/`             | `a/b/c.txt`                          | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
-| `build/`                        | `build`, a directory on disk         | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
-| `logs/`                         | `logs`, a file on disk               | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-| `gone/`                         | `gone`, not on disk                  | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-| `link/`                         | `link`, a symlink to a directory     | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-| `[d/]`                          | `d/f`                                | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
-| `src/[!/]`                      | `src/a`                              | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{error}}$       |
-| `lib/[a-c/]x`                   | `lib/bx`                             | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
-| `[/]`                           | `[/]`, a file `]` in a directory `[` | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{error}}$       |
-| `[-c-a]`                        | `c`                                  | ignored     | ignored     | $\color{red}{\textsf{error}}$       | $\color{red}{\textsf{error}}$       |
-| `foo\/`                         | `foo`, a directory on disk           | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not ignored                         |
-| `[[:alpha:]]x`                  | `ax`                                 | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
-| `[[:foo:]]`                     | `f]`                                 | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
-| `a[b`                           | `a[b`                                | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-| `[c\]`                          | `c`                                  | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
-| `g*` then `!g[h`                | `g[h`                                | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
-| `//a`                           | `a`                                  | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| Rules                           | Path                                 | OS      | git         | igittigitt  | pathspec                            | gitignore_parser                    |
+|---------------------------------|--------------------------------------|---------|-------------|-------------|-------------------------------------|-------------------------------------|
+| `.venv`                         | `.venv/Lib/site-packages/m.py`       | Linux   | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+| `x/***/y`                       | `x/y`, `x/a/b/y`                     | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+| `build/` then `!build/keep.txt` | `build/keep.txt`                     | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+| `/a/` then `!/a/b/`             | `a/b/c.txt`                          | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+| `build/`                        | `build`, a directory on disk         | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+| `logs/`                         | `logs`, a file on disk               | Linux   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| `gone/`                         | `gone`, not on disk                  | Linux   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| `link/`                         | `link`, a symlink to a directory     | Linux   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| `[d/]`                          | `d/f`                                | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+| `src/[!/]`                      | `src/a`                              | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{error}}$       |
+| `lib/[a-c/]x`                   | `lib/bx`                             | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+| `[/]`                           | `[/]`, a file `]` in a directory `[` | Linux   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{error}}$       |
+| `[-c-a]`                        | `c`                                  | Linux   | ignored     | ignored     | $\color{red}{\textsf{error}}$       | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{error}}$       | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{error}}$       | $\color{red}{\textsf{error}}$       |
+| `foo\/`                         | `foo`, a directory on disk           | Linux   | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not ignored                         |
+| `[[:alpha:]]x`                  | `ax`                                 | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+| `[[:foo:]]`                     | `f]`                                 | Linux   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
+| `a[b`                           | `a[b`                                | Linux   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+| `[c\]`                          | `c`                                  | Linux   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | $\color{red}{\textsf{ignored}}$     |
+| `g*` then `!g[h`                | `g[h`                                | Linux   | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+| `//a`                           | `a`                                  | Linux   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 
 The `build/keep.txt` and `a/b/c.txt` rows are git's rule that a file cannot be re-included when
 a parent directory is excluded. A bracket expression never matches `/` in git, but its other
@@ -266,10 +308,10 @@ git, where `git init` sets `core.ignorecase` to true if the file system ignores 
 matches `A.LOG` and `Build/` matches a directory `build`. The directory a rule file lies in is
 compared the same way.
 
-On macOS the result is git's in the details too. Only the letters `A` to `Z` have another case, so a
-rule with an umlaut matches only the case it is written in. A single upper-case letter in a bracket
-(`[A]`) or behind a backslash (`\A`) matches nothing, while a range (`[A-C]`) and `[[:upper:]]` match
-letters of either case.
+On macOS and Windows the result is git's in the details too. Only the letters `A` to `Z` have
+another case, so a rule with an umlaut matches only the case it is written in. A single upper-case
+letter in a bracket (`[A]`) or behind a backslash (`\A`) matches nothing, while a range (`[A-C]`)
+and `[[:upper:]]` match letters of either case.
 
 igittigitt reads no git configuration, so the operating system decides, not the repository. For a
 repository whose `core.ignorecase` differs from that default (on a case-sensitive APFS volume, or
@@ -280,8 +322,7 @@ parser = igittigitt.IgnoreParser(fold_case=False)  # as git with core.ignorecase
 parser = igittigitt.IgnoreParser(fold_case=True)  # as git with core.ignorecase=true
 ```
 
-On Windows `fold_case=False` changes nothing: case is always ignored there. The command line has no
-such option and always uses the default of the operating system.
+The command line has no such option and always uses the default of the operating system.
 
 ### Spaces, backslashes and comments in rule lines
 

@@ -8,6 +8,20 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Fixed
+
+- **On Windows case is folded as git folds it**, as on macOS: `fold_case` is on by default there.
+  Before, wcmatch ignored case on its own, which differs from git for Windows (`core.ignorecase=true`
+  by default): `[A]`, `[AB]` and `\A` matched `a`, and `Ä.txt` matched `ä.txt`. Those now match
+  nothing and only `Ä.txt`, as in git. `fold_case=False` now makes case count on Windows too.
+
+### Documentation
+
+- The README's "Git compatibility" table has a row per operating system: every case was measured on
+  Linux, Windows and macOS, and the answers of git and of each library are the same on all three.
+  `scripts/compare_git_compat.py` runs on Windows and macOS too, checks the rows of the system it
+  runs on, and `--write-readme` rewrites the table from one `--json` run per system.
+
 ## [2.8.0] - 2026-12-17
 
 ### Added
