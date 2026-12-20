@@ -18,9 +18,15 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 ### Documentation
 
 - The README's "Git compatibility" table has a row per operating system: every case was measured on
-  Linux, Windows and macOS, and the answers of git and of each library are the same on all three.
+  Linux, Windows and macOS, and igittigitt answers like git on all 73 paths on each. Six new cases
+  cover upper and lower case: on Windows and macOS, where git ignores case, `*.log` matches `A.LOG`
+  in git and igittigitt but not in pathspec or gitignore_parser.
   `scripts/compare_git_compat.py` runs on Windows and macOS too, checks the rows of the system it
   runs on, and `--write-readme` rewrites the table from one `--json` run per system.
+- The `python-gitignore` skill: the archive pipeline archives only the files git does not ignore
+  (files only, `.git` pruned, one `tar` run); a `-f` file is read from the current directory;
+  `.git/info/exclude` and `core.excludesFile` are never read; a `config.d` drop-in must sort after
+  the deployed `50-performance.toml`; the `[performance]` settings apply to the CLI only.
 
 ## [2.8.0] - 2026-12-17
 

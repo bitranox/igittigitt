@@ -125,7 +125,8 @@ Key methods on `IgnoreParser`:
   and `source_line_number` (both `None` for an `add_rule` rule).
 - `shutil_ignore(base_dir, names) -> set[str]` - drop-in `ignore=` callback for `copytree`.
 - `load_default_patterns(base_dir)` - add git's user-level ignore file on its own.
-- `IgnoreParser(dir_cache_max=8192)` - per-parser directory-decision cache size (`0` disables).
+- `IgnoreParser(dir_cache_max=8192)` - per-parser directory-decision cache size (`0` disables). The
+  `[performance]` configuration below sets it for the CLI only; library code passes it here.
 - `IgnoreParser(fold_case=...)` - ignore or compare case; see "Upper and lower case" below.
 
 `igittigitt.conf_igittigitt.add_default_patterns = False` changes the default that
@@ -156,7 +157,8 @@ git's rule that a symlink to a directory is a file.
 ### Upper and lower case
 
 By default case counts on Linux and is ignored on macOS and Windows, which is what `git init` sets
-up there (`core.ignorecase`): on macOS `*.log` matches `A.LOG` and `Build/` matches `build`.
+up there (`core.ignorecase`): on macOS and Windows `*.log` matches `A.LOG` and `Build/` matches
+`build`.
 igittigitt reads no git configuration. For a repository whose setting differs from that default (a
 case-sensitive APFS volume, or the setting changed by hand), run
 `git config --type=bool core.ignorecase` inside it (no output means false) and pass the answer on:
@@ -166,14 +168,16 @@ parser = igittigitt.IgnoreParser(fold_case=False)  # as git with core.ignorecase
 parser = igittigitt.IgnoreParser(fold_case=True)  # as git with core.ignorecase=true
 ```
 
-- Both parsers, `IgnoreParser` and `IncludeParser`, take `fold_case`, by keyword only. Its default is
-  `True` on macOS and `False` on Linux and Windows.
-- On Windows case is always ignored, by the matching underneath: `fold_case=False` does not make it
-  count there.
+- Both parsers, `IgnoreParser` and `IncludeParser`, take `fold_case`, by keyword only. Its default
+  is `True` on macOS and Windows and `False` on Linux and every other OS. `fold_case=False` makes
+  case count on every OS, Windows included: `*.log` then does not match `A.LOG`.
+- `fold_case=False` compares the base directory's case too: spell a checked path's directories as
+  the rule's `base_path` does (on Windows `c:\proj\a.log` matches no rule added with
+  `base_path=r"C:\Proj"`).
 - The CLI has no such option and always uses the default of the operating system.
-- With `fold_case=True`, on macOS and Linux, the details are git's too: only the letters A to Z are
-  folded (`Ä.log` does not match `ä.log`), a single capital in a bracket (`x[A]y`) matches nothing,
-  and a range (`[A-C]`) or `[[:upper:]]` matches either case.
+- With `fold_case=True` the details are git's too: only the letters A to Z are folded (`Ä.log` does
+  not match `ä.log`), a single capital in a bracket (`x[A]y`) matches nothing, and a range (`[A-C]`)
+  or `[[:upper:]]` matches either case.
 - To match both cases on every OS, list both: `*.[Ll][Oo][Gg]`.
 
 ### Spaces, backslashes and comments in a rule line
@@ -268,8 +272,8 @@ igittigitt check -C /path/to/repo a.log src/main.py      # exit 0 if any ignored
 
 # show the deciding source:line:pattern (like `git check-ignore -v`), as `src:line:pattern<TAB>path`.
 # As in git, -v also lists a path a negation re-includes, and that listing makes the exit 0
-# (without -v the same path is not ignored: exit 1). The rule file is named relative to -C;
-# with -z every field (source, line, pattern, path) is NUL-terminated
+# (without -v the same path is not ignored: exit 1). The output names the rule file relative
+# to -C; with -z every field (source, line, pattern, path) is NUL-terminated
 igittigitt check -C /path/to/repo -v a.log
 
 # inline rules and explicit ignore files, reading paths from stdin
@@ -295,8 +299,13 @@ find . -type f | igittigitt filter
 # keep only what matches the include patterns (whitelist mode)
 find . -type f | igittigitt filter --include -r '*.py'
 
-# NUL-separated I/O for paths with spaces or newlines
-find . -print0 | igittigitt filter -z | xargs -0 tar czf out.tgz
+# NUL-separated I/O for paths with spaces or newlines: archive the files that are not ignored
+# (GNU tar). Pass files only (-type f) and stop tar recursing, or it archives a directory's ignored
+# files; tar reads the list itself (-T -), since xargs may start tar several times, each
+# overwriting the archive. filter passes .git/ through (git never lists it), so prune every .git
+# in find, and write the archive outside the tree so find cannot list it.
+find . -name .git -prune -o -type f -print0 | igittigitt filter -z |
+  tar --null --no-recursion -czf ../out.tgz -T -
 
 # stops cleanly when the reader closes the pipe (no traceback, exit 141)
 find . -type f | igittigitt filter | head -n 20
@@ -307,10 +316,14 @@ igittigitt filter -C /path/to/repo a.log src/main.py
 
 Shared `check`/`filter` options: `-C/--base-dir`, `-f/--gitignore FILE` (repeatable),
 `-r/--rule PATTERN` (repeatable), `--scan/--no-scan`, `--default-patterns`, `-z/--zero`;
-`check` adds `-v/--verbose` and `--stdin`, `filter` adds `-i/--include`.
+`check` adds `-v/--verbose` and `--stdin`, `filter` adds `-i/--include`. A path argument is taken
+relative to `-C`, a `-f` file relative to the current directory (`-C repo -f repo/.gitignore`).
+`--scan` (find every `.gitignore` below `-C`) is on unless `-f` or `-r` is given.
 
 - `--default-patterns` is OFF on the CLI (the library loads git's user ignore file by default, and
-  so does `git check-ignore`): pass it when `check` must agree with git on this machine.
+  so does `git check-ignore`): pass it to load that file as git does. igittigitt never reads
+  `.git/info/exclude` or a `core.excludesFile` set in git's configuration: pass such a file with
+  `-f` (in the library, to `parse_rule_file`).
 - A path argument or stdin line ending in `/` is taken as a directory, as in git; any other path
   is checked on disk, and one that does not exist is a file.
 - `filter --include` uses only the `-r`/`-f` rules and never scans `.gitignore` files: with neither
@@ -337,17 +350,20 @@ To override a setting system-wide on Linux, drop a file into the app layer's `co
 
 ```bash
 sudo mkdir -p /etc/xdg/igittigitt/config.d
-sudoedit /etc/xdg/igittigitt/config.d/50-myperf.toml
+sudoedit /etc/xdg/igittigitt/config.d/60-myperf.toml
 ```
 
 ```toml
-# /etc/xdg/igittigitt/config.d/50-myperf.toml
+# /etc/xdg/igittigitt/config.d/60-myperf.toml
 [performance]
 dir_cache_max = 32768   # larger directory cache for very deep trees
 ```
 
-Per-user, use `~/.config/igittigitt/config.d/50-myperf.toml` instead. The same value can be
-set ad hoc with `igittigitt --set performance.dir_cache_max=32768 ...`, in a `.env` file as
+Name it to sort after the `50-performance.toml` that `config-deploy` writes, or the deployed
+default wins (`config-deploy` prints each file it writes). Per-user, use
+`~/.config/igittigitt/config.d/60-myperf.toml` instead. These settings apply to the CLI; library
+code passes `dir_cache_max=` to the parser. The same value can be set ad hoc with
+`igittigitt --set performance.dir_cache_max=32768 ...`, in a `.env` file as
 `PERFORMANCE__DIR_CACHE_MAX=32768`, or as the env var
 `IGITTIGITT___PERFORMANCE__DIR_CACHE_MAX=32768`.
 
