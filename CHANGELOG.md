@@ -8,6 +8,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+## [2.8.2] - 2026-12-20
+
 ### Fixed
 
 - **On Windows a rule's folder matches in either case, whatever `fold_case` says.** Windows finds
