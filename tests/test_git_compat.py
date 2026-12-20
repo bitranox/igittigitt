@@ -262,8 +262,15 @@ def test_ignoring_case_matches_like_git(rules: str, name: str, ignored: bool, tm
     assert parser.match(tmp_path / name) is ignored
 
 
-@pytest.mark.os_posix
-@pytest.mark.parametrize("ignore_case", [False, True])
+@pytest.mark.parametrize(
+    "ignore_case",
+    [
+        # git for Windows finds the work tree in a path of another case even with
+        # core.ignorecase=false, while fold_case=False compares that directory exactly
+        pytest.param(False, marks=pytest.mark.os_posix),
+        True,
+    ],
+)
 def test_the_directory_of_a_rule_file_is_compared_as_git_compares_the_work_tree(
     ignore_case: bool, tmp_path: Path
 ) -> None:
@@ -595,10 +602,8 @@ def test_a_bracket_with_an_unknown_character_class_matches_nothing_like_git(tmp_
 @pytest.mark.parametrize(
     "name",
     [
-        *["alnum", "alpha", "blank", "cntrl", "digit", "graph", "print", "punct", "space", "xdigit"],
-        # git folds case on Windows, where "upper" matches a lower-case letter too
-        pytest.param("lower", marks=pytest.mark.os_posix),
-        pytest.param("upper", marks=pytest.mark.os_posix),
+        *["alnum", "alpha", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper"],
+        "xdigit",
     ],
 )
 def test_every_character_class_git_knows_matches_like_git(name: str, tmp_path: Path) -> None:
