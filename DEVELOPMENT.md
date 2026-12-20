@@ -79,18 +79,22 @@ without arguments: it shows that the default fits the OS it runs on.
 
 `scripts/compare_git_compat.py` measures the "Git compatibility" table of `README.md`: it asks git,
 igittigitt (this checkout), pathspec and gitignore_parser about every path of its `CASES` and
-compares the answers with the published table.
+compares the answers with the table's rows for the operating system it runs on. The table has a
+row for Linux, Windows and macOS per case.
 
 ```bash
 uv run scripts/compare_git_compat.py          # --json for machine-readable output
+uv run scripts/compare_git_compat.py --write-readme linux.json windows.json macos.json
 ```
 
 uv installs the two other libraries for the script alone, at the versions pinned in its header. It
-runs on Linux and macOS. It exits 0 when igittigitt answers like git on every path and the README is
-current, 1 when not (each stale cell is named), and 2 when it could not run. To add a row, add the
-case to `CASES`, run the script, and copy the answers and the new case and path counts into
-`README.md`. After raising a pinned version, change the versions the README names as well. `make
-testintegration` runs the same comparison.
+runs on Linux, Windows and macOS. It exits 0 when igittigitt answers like git on every path and the
+README is current, 1 when not (each stale cell is named), and 2 when it could not run. To add a
+row, add the case to `CASES`, add a row for it to the README table (Rules and Path in the first of
+its three rows, Linux, Windows and macOS below), save the `--json` output of one run on each system,
+and rewrite the table's answers with `--write-readme`; correct the case and path counts in the text
+above the table if they changed. After raising a pinned version, change the versions the README
+names as well. `make testintegration` runs the same comparison for the system it runs on.
 
 ## Versioning & Metadata
 
