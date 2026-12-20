@@ -51,16 +51,17 @@ whether a path is ignored, or use it directly as the `ignore=` callback of
 
 How igittigitt compares with the two other Python libraries for `.gitignore` matching,
 [`pathspec`](https://pypi.org/project/pathspec/) and
-[`gitignore_parser`](https://pypi.org/project/gitignore-parser/). The features and speed were
-measured in November 2026 with igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13. Git
-compatibility was measured in December 2026 with igittigitt 2.8.2, pathspec 1.1.1 (the latest
-release on PyPI), pathspec master at commit
+[`gitignore_parser`](https://pypi.org/project/gitignore-parser/). Speed was measured in November
+2026 with igittigitt 2.6.0, pathspec 1.1.1 and gitignore_parser 0.1.13. The features were checked
+again in December 2026, against pathspec master as well. Git compatibility was measured in
+December 2026 with igittigitt 2.8.2, pathspec 1.1.1 (the latest release on PyPI), pathspec master
+at commit
 [`2652cc4`](https://github.com/cpburnz/python-pathspec/commit/2652cc449c08370a395764594b46a78d5b4ad139)
 (unreleased, after 1.1.1) and gitignore_parser 0.1.13.
 
 ### Features
 
-|                                               | igittigitt                     | pathspec                                                                                                                    | gitignore_parser        |
+|                                               | igittigitt                     | pathspec 1.1.1 and master                                                                                                   | gitignore_parser 0.1.13 |
 |-----------------------------------------------|--------------------------------|-----------------------------------------------------------------------------------------------------------------------------|-------------------------|
 | Reads nested per-directory `.gitignore` files | yes (`parse_rule_files`)       | **no**: it reads no files, so you find every `.gitignore`, rebase its patterns onto its directory and combine them yourself | no: one file per parser |
 | Directory-aware include / whitelist mode      | yes (`IncludeParser`)          | no: `match_files` keeps the matches (`negate=True` drops them), but parent directories are not kept                         | no                      |
@@ -85,83 +86,83 @@ holds all of them and measures them again on the system it runs on:
 | Rules                           | Path                                 | OS      | git         | igittigitt  | pathspec 1.1.1                      | pathspec master                     | gitignore_parser 0.1.13             |
 |---------------------------------|--------------------------------------|---------|-------------|-------------|-------------------------------------|-------------------------------------|-------------------------------------|
 | `.venv`                         | `.venv/Lib/site-packages/m.py`       | Linux   | ignored     | ignored     | ignored                             | ignored                             | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | Windows | ignored     | ignored     | ignored                             | not measured                        | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | not measured                        | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | ignored                             | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | ignored                             | $\color{red}{\textsf{not ignored}}$ |
 | `x/***/y`                       | `x/y`, `x/a/b/y`                     | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | ignored                             |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | ignored                             |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | ignored                             |
 | `build/` then `!build/keep.txt` | `build/keep.txt`                     | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{not ignored}}$ |
 | `/a/` then `!/a/b/`             | `a/b/c.txt`                          | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | ignored                             |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | ignored                             |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | ignored                             |
 | `build/`                        | `build`, a directory on disk         | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ | ignored                             |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | ignored                             |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ | ignored                             |
 | `logs/`                         | `logs`, a file on disk               | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 | `gone/`                         | `gone`, not on disk                  | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 | `link/`                         | `link`, a symlink to a directory     | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 | `[d/]`                          | `d/f`                                | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{not ignored}}$ |
 | `src/[!/]`                      | `src/a`                              | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{error}}$       |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{error}}$       |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{error}}$       |
 | `lib/[a-c/]x`                   | `lib/bx`                             | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | ignored                             |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | ignored                             |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | ignored                             |
 | `[/]`                           | `[/]`, a file `]` in a directory `[` | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{error}}$       |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{error}}$       |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{error}}$       |
 | `[-c-a]`                        | `c`                                  | Linux   | ignored     | ignored     | $\color{red}{\textsf{error}}$       | ignored                             | $\color{red}{\textsf{error}}$       |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{error}}$       | not measured                        | $\color{red}{\textsf{error}}$       |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{error}}$       | not measured                        | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{error}}$       | ignored                             | $\color{red}{\textsf{error}}$       |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{error}}$       | ignored                             | $\color{red}{\textsf{error}}$       |
 | `foo\/`                         | `foo`, a directory on disk           | Linux   | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not ignored                         | not ignored                         |
-|                                 |                                      | Windows | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not measured                        | not ignored                         |
-|                                 |                                      | macOS   | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not measured                        | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | $\color{red}{\textsf{error}}$       | not ignored                         | not ignored                         |
 | `[[:alpha:]]x`                  | `ax`                                 | Linux   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | ignored                             | $\color{red}{\textsf{not ignored}}$ |
 | `[[:foo:]]`                     | `f]`                                 | Linux   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | Windows | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not measured                        | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | macOS   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not measured                        | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 | `a[b`                           | `a[b`                                | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 | `[c\]`                          | `c`                                  | Linux   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | Windows | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not measured                        | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | macOS   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not measured                        | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | $\color{red}{\textsf{ignored}}$     | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 | `g*` then `!g[h`                | `g[h`                                | Linux   | ignored     | ignored     | ignored                             | ignored                             | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | Windows | ignored     | ignored     | ignored                             | not measured                        | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | not measured                        | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | ignored                             | ignored                             | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | ignored                             | $\color{red}{\textsf{not ignored}}$ |
 | `//a`                           | `a`                                  | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | $\color{red}{\textsf{ignored}}$     |
 | `*.log`                         | `A.LOG`                              | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
-|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{not ignored}}$ |
-|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | not measured                        | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | Windows | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
+|                                 |                                      | macOS   | ignored     | ignored     | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ | $\color{red}{\textsf{not ignored}}$ |
 | `[A]x`                          | `ax`                                 | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | not ignored                         |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
 | `[AB]x`                         | `bx`                                 | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | not ignored                         |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
 | `x[!A]`                         | `xa`                                 | Linux   | ignored     | ignored     | ignored                             | ignored                             | ignored                             |
-|                                 |                                      | Windows | ignored     | ignored     | ignored                             | not measured                        | ignored                             |
-|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | not measured                        | ignored                             |
+|                                 |                                      | Windows | ignored     | ignored     | ignored                             | ignored                             | ignored                             |
+|                                 |                                      | macOS   | ignored     | ignored     | ignored                             | ignored                             | ignored                             |
 | `\Ax`                           | `ax`                                 | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | not ignored                         |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
 | `Ä.txt`                         | `ä.txt`                              | Linux   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
-|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not measured                        | not ignored                         |
-|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not measured                        | not ignored                         |
+|                                 |                                      | Windows | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
+|                                 |                                      | macOS   | not ignored | not ignored | not ignored                         | not ignored                         | not ignored                         |
 
 The `build/keep.txt` and `a/b/c.txt` rows are git's rule that a file cannot be re-included when
 a parent directory is excluded. A bracket expression never matches `/` in git, but its other
@@ -173,17 +174,18 @@ path. git gives up on the whole pattern when a `[` is never closed (an escaped `
 it) or when it does not know the character class, so `a[b`, `[c\]`, `!g[h` and `[[:foo:]]` match
 no path. It takes only one leading `/` off `//a`, and no path starts with the `/` that is left.
 
-On Linux, pathspec master answers like git on every path of the comparison but one: `build/`
-against `build`, a directory on disk. pathspec matches strings
-and never looks at the disk, so it cannot know that `build` is a directory; asked about `build/`,
-with the trailing slash, it gives git's answer.
+pathspec master answers like git on every path of the comparison but one on Linux, and but two on
+Windows and macOS. The one on every system is `build/` against `build`, a directory on disk:
+pathspec matches strings and never looks at the disk, so it cannot know that `build` is a
+directory; asked about `build/`, with the trailing slash, it gives git's answer. The second is the
+`*.log` case row.
 
 Only the case rows differ between the systems: `git init` turns `core.ignorecase` on for Windows
-and macOS, so there git ignores case, and pathspec 1.1.1 and gitignore_parser, which compare case
-everywhere, do not. Where git ignores case it still does not fold a capital letter inside a
-bracket or after a backslash, and it folds only the letters `A` to `Z`: `[A]x`, `[AB]x` and `\Ax`
-do not match their lower-case names, `x[!A]` matches `xa`, and `Ä.txt` does not match `ä.txt`.
-pathspec 1.1.1 and gitignore_parser answer those rows the same on every system.
+and macOS, so there git ignores case, and pathspec 1.1.1, pathspec master and gitignore_parser,
+which compare case everywhere, do not. Where git ignores case it still does not fold a capital
+letter inside a bracket or after a backslash, and it folds only the letters `A` to `Z`: `[A]x`,
+`[AB]x` and `\Ax` do not match their lower-case names, `x[!A]` matches `xa`, and `Ä.txt` does not
+match `ä.txt`. pathspec and gitignore_parser answer those rows the same on every system.
 
 *error* means the library raises an exception: pathspec 1.1.1 when it reads the rules `[-c-a]` and
 `foo\/`, gitignore_parser when it reads `[/]` and when it matches a path against `src/[!/]` or
