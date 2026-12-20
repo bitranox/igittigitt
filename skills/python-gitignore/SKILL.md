@@ -171,9 +171,14 @@ parser = igittigitt.IgnoreParser(fold_case=True)  # as git with core.ignorecase=
 - Both parsers, `IgnoreParser` and `IncludeParser`, take `fold_case`, by keyword only. Its default
   is `True` on macOS and Windows and `False` on Linux and every other OS. `fold_case=False` makes
   case count on every OS, Windows included: `*.log` then does not match `A.LOG`.
-- `fold_case=False` compares the base directory's case too: spell a checked path's directories as
-  the rule's `base_path` does (on Windows `c:\proj\a.log` matches no rule added with
-  `base_path=r"C:\Proj"`).
+- On Windows `fold_case=False` compares case only in the rule's pattern. The folder a rule belongs
+  to (the `base_dir` or `base_path` given, or the folder of a `.gitignore` found below it, drive
+  letter included) matches in either case, as git for Windows finds its work tree in either
+  spelling: `c:\proj\a.log` matches `*.log` read from `C:\Proj\.gitignore`, `C:\Proj\A.LOG` does
+  not, and a folder written in the rule (`sub` in `sub/y.log`) compares case like the rest of it.
+- On Linux and every other OS `fold_case=False` compares the folder's case too: spell a checked
+  path's directories as `base_dir` or `base_path` does (`/opt/repo/a.log` matches no rule read
+  from `/opt/Repo`).
 - The CLI has no such option and always uses the default of the operating system.
 - With `fold_case=True` the details are git's too: only the letters A to Z are folded (`Ä.log` does
   not match `ä.log`), a single capital in a bracket (`x[A]y`) matches nothing, and a range (`[A-C]`)

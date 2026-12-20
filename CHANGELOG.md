@@ -8,6 +8,20 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Fixed
+
+- **On Windows a rule's folder matches in either case, whatever `fold_case` says.** Windows finds
+  `C:\Repo` for `c:\repo`, and git for Windows then applies the rules of that work tree and of each
+  `.gitignore` in it even with `core.ignorecase=false`. With `fold_case=False` igittigitt compared
+  that folder exactly, so a path spelled in another case (a lower-case drive letter, `rEPO` for
+  `Repo`) matched no rule. Only the pattern after the folder compares case now, as in git. Linux
+  and macOS are unchanged.
+
+### Documentation
+
+- The `python-gitignore` skill says which part of a rule `fold_case=False` compares on Windows and
+  on other systems.
+
 ## [2.8.1] - 2026-12-20
 
 ### Fixed
