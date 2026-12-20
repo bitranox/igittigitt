@@ -54,8 +54,8 @@ case. igittigitt does not read git's configuration; the operating system decides
   An escaped upper-case letter (`\A`) therefore makes the pattern match no path, and a single one in
   a bracket (`[A]`) matches nothing. For a range it also tries the letter in upper case, so `[A-C]`
   is written with `a-c` beside it, and `[[:upper:]]` counts every letter.
-- On Windows wcmatch ignores case itself, and `fold_case` stays off. That differs from git in the
-  details above: there `[A]` matches `a`, and a rule with an umlaut matches both cases of it.
+- wcmatch would ignore case on Windows by itself, with the regex flag above. igittigitt passes it
+  `CASE`, so it compares case on every OS, and `fold_case` is on by default on Windows as on macOS.
 
 ### Runs of asterisks
 

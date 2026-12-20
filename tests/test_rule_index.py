@@ -75,9 +75,8 @@ def _random_path(rnd: random.Random, base: Path) -> str:
     return (base.joinpath(*(rnd.choice(_NAMES) for _ in range(rnd.randint(1, 4))))).as_posix()
 
 
-@pytest.mark.parametrize(("platform", "folds"), [("darwin", True), ("linux", False), ("win32", False)])
-def test_case_is_folded_like_git_on_macos_only(platform: str, folds: bool) -> None:
-    # on Windows wcmatch ignores case itself
+@pytest.mark.parametrize(("platform", "folds"), [("darwin", True), ("linux", False), ("win32", True)])
+def test_case_is_folded_like_git_on_macos_and_windows(platform: str, folds: bool) -> None:
     assert _folds_case_like_git(platform) is folds
 
 

@@ -30,20 +30,21 @@ _DIR_CACHE_MAX = 8192
 #: Sentinel for "key absent" - the cache legitimately stores ``None`` (not pruned).
 _CACHE_MISS: Any = object()
 
-_WCMATCH_FLAGS = wcmatch.glob.DOTGLOB | wcmatch.glob.GLOBSTAR
+#: ``CASE``: wcmatch would ignore case on Windows by itself, with a regex that folds more than git
+#: does (see :func:`_lower_ascii`); case is folded like git instead, where ``fold_case`` says so.
+_WCMATCH_FLAGS = wcmatch.glob.DOTGLOB | wcmatch.glob.GLOBSTAR | wcmatch.glob.CASE
 
 
 def _folds_case_like_git(platform: str = sys.platform) -> bool:
     """Whether paths and rules are compared as git compares them with ``core.ignorecase=true``.
 
-    ``git init`` turns that setting on where the file system ignores case, as macOS does by
-    default. git's configuration is not read, so the operating system decides. Windows is not
-    named here because wcmatch ignores case there itself (see :func:`_globs_ignore_case`).
+    ``git init`` turns that setting on where the file system ignores case, as macOS and Windows
+    do by default. git's configuration is not read, so the operating system decides.
 
-    >>> _folds_case_like_git("darwin"), _folds_case_like_git("linux")
-    (True, False)
+    >>> _folds_case_like_git("darwin"), _folds_case_like_git("win32"), _folds_case_like_git("linux")
+    (True, True, False)
     """
-    return platform == "darwin"
+    return platform in ("darwin", "win32")
 
 
 #: The one decision for this OS. The parsers and the functions that write rules take it as a
@@ -711,7 +712,7 @@ class _BaseParser:
 
     ``fold_case`` compares paths and rules as git does with ``core.ignorecase=true``: rules are
     written in lower case and a path is put into lower case before it is looked up. It is on by
-    default on macOS only. Off on Windows does not make case count there, since wcmatch ignores it.
+    default on macOS and Windows, off elsewhere; off, case counts on every OS.
     """
 
     def __init__(self, dir_cache_max: int = _DIR_CACHE_MAX, *, fold_case: bool = _FOLD_CASE) -> None:

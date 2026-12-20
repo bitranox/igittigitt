@@ -8,6 +8,13 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 ## [Unreleased]
 
+### Fixed
+
+- **On Windows case is folded as git folds it**, as on macOS: `fold_case` is on by default there.
+  Before, wcmatch ignored case on its own, which differs from git for Windows (`core.ignorecase=true`
+  by default): `[A]`, `[AB]` and `\A` matched `a`, and `Ä.txt` matched `ä.txt`. Those now match
+  nothing and only `Ä.txt`, as in git. `fold_case=False` now makes case count on Windows too.
+
 ## [2.8.0] - 2026-12-17
 
 ### Added
