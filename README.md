@@ -266,10 +266,10 @@ git, where `git init` sets `core.ignorecase` to true if the file system ignores 
 matches `A.LOG` and `Build/` matches a directory `build`. The directory a rule file lies in is
 compared the same way.
 
-On macOS and Windows the result is git's in the details too. Only the letters `A` to `Z` have another case, so a
-rule with an umlaut matches only the case it is written in. A single upper-case letter in a bracket
-(`[A]`) or behind a backslash (`\A`) matches nothing, while a range (`[A-C]`) and `[[:upper:]]` match
-letters of either case.
+On macOS and Windows the result is git's in the details too. Only the letters `A` to `Z` have
+another case, so a rule with an umlaut matches only the case it is written in. A single upper-case
+letter in a bracket (`[A]`) or behind a backslash (`\A`) matches nothing, while a range (`[A-C]`)
+and `[[:upper:]]` match letters of either case.
 
 igittigitt reads no git configuration, so the operating system decides, not the repository. For a
 repository whose `core.ignorecase` differs from that default (on a case-sensitive APFS volume, or
