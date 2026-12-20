@@ -167,9 +167,11 @@ parser = igittigitt.IgnoreParser(fold_case=True)  # as git with core.ignorecase=
 ```
 
 - Both parsers, `IgnoreParser` and `IncludeParser`, take `fold_case`, by keyword only. Its default is
-  `True` on macOS and Windows and `False` on Linux.
+  `True` on macOS and `False` on Linux and Windows.
+- On Windows case is always ignored, by the matching underneath: `fold_case=False` does not make it
+  count there.
 - The CLI has no such option and always uses the default of the operating system.
-- With `fold_case=True` the details are git's too: only the letters A to Z are
+- With `fold_case=True`, on macOS and Linux, the details are git's too: only the letters A to Z are
   folded (`Ä.log` does not match `ä.log`), a single capital in a bracket (`x[A]y`) matches nothing,
   and a range (`[A-C]`) or `[[:upper:]]` matches either case.
 - To match both cases on every OS, list both: `*.[Ll][Oo][Gg]`.
