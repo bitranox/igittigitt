@@ -262,15 +262,7 @@ def test_ignoring_case_matches_like_git(rules: str, name: str, ignored: bool, tm
     assert parser.match(tmp_path / name) is ignored
 
 
-@pytest.mark.parametrize(
-    "ignore_case",
-    [
-        # git for Windows finds the work tree in a path of another case even with
-        # core.ignorecase=false, while fold_case=False compares that directory exactly
-        pytest.param(False, marks=pytest.mark.os_posix),
-        True,
-    ],
-)
+@pytest.mark.parametrize("ignore_case", [False, True])
 def test_the_directory_of_a_rule_file_is_compared_as_git_compares_the_work_tree(
     ignore_case: bool, tmp_path: Path
 ) -> None:
@@ -282,7 +274,10 @@ def test_the_directory_of_a_rule_file_is_compared_as_git_compares_the_work_tree(
     parser.parse_rule_files(base_dir=root, add_default_patterns=False)
     other_spelling = f"{tmp_path}/rEPO/a.log"
 
-    # asked directly: git refuses a path outside the work tree (exit 128)
+    # Windows finds the folder in either case, and git for Windows then applies the work tree's
+    # rules whatever core.ignorecase says. Elsewhere, with case compared, rEPO is another folder:
+    # git refuses a path outside the work tree (exit 128).
+    found = ignore_case or sys.platform == "win32"
     git = subprocess.run(
         [_GIT, "-C", str(root), "check-ignore", "-q", "--no-index", other_spelling],
         capture_output=True,
@@ -290,8 +285,35 @@ def test_the_directory_of_a_rule_file_is_compared_as_git_compares_the_work_tree(
         check=False,
     )
 
-    assert git.returncode == (0 if ignore_case else 128), git.stderr
-    assert parser.match(other_spelling) is ignore_case
+    assert git.returncode == (0 if found else 128), git.stderr
+    assert parser.match(other_spelling) is found
+
+
+@pytest.mark.os_windows
+@pytest.mark.parametrize("ignore_case", [False, True])
+def test_folders_spelled_in_another_case_are_compared_as_git_for_windows_compares_them(
+    ignore_case: bool, tmp_path: Path
+) -> None:
+    root = tmp_path / "Repo"
+    root.mkdir()
+    _init_repo(root, ignore_case=ignore_case)
+    rule_files = {".gitignore": "sub/y.log\n", "sub/.gitignore": "/x.log\n"}
+    _materialise(root, ["sub/x.log", "sub/y.log"], rule_files)
+    parser = igittigitt.IgnoreParser(fold_case=ignore_case)
+    parser.parse_rule_files(base_dir=root, add_default_patterns=False)
+    # sub/.gitignore's own folder is found in either case; the root rule names sub in its text,
+    # which compares case only as core.ignorecase says
+    paths = [f"{tmp_path}/rEPO/SUB/x.log", f"{tmp_path}/rEPO/SUB/y.log", f"{tmp_path}/rEPO/sub/y.log"]
+
+    for path in paths:
+        git = subprocess.run(
+            [_GIT, "-C", str(root), "check-ignore", "-q", "--no-index", path],
+            capture_output=True,
+            env=_git_env(),
+            check=False,
+        )
+        assert git.returncode in (0, 1), git.stderr
+        assert parser.match(path) is (git.returncode == 0), path
 
 
 # Each scenario: (gitignore-files, list-of-paths-to-create)

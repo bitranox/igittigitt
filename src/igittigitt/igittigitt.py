@@ -1760,6 +1760,37 @@ def get_match_files(git_pattern: str) -> bool:
     return not git_pattern.endswith("/")
 
 
+def _base_dir_glob(path_base_dir: pathlib.Path, *, fold_case: bool, windows: bool = _WINDOWS_PATHS) -> str:
+    """The glob that matches the directory a rule belongs to, the part of a rule before its pattern.
+
+    The directory is matched literally: ``a[1]`` must not act as a character class. When case is
+    folded it is lowered with the pattern and the path. On Windows with case compared
+    (``fold_case=False``) it matches in either case all the same: the file system finds ``C:\\Repo``
+    for ``c:\\repo``, and git for Windows then applies the rules of that work tree and of each
+    ``.gitignore`` in it, whatever ``core.ignorecase`` says. Only the pattern after the directory
+    compares case. So each letter of the directory becomes a set of both its cases there.
+
+    >>> _base_dir_glob(pathlib.PurePosixPath("/Repo/a[1]"), fold_case=False, windows=False)
+    '/Repo/a\\\\[1\\\\]'
+    >>> _base_dir_glob(pathlib.PurePosixPath("/Repo"), fold_case=True, windows=False)
+    '/repo'
+    >>> _base_dir_glob(pathlib.PurePosixPath("C:/Repo_1"), fold_case=False, windows=True)
+    '[Cc]:/[Rr][Ee][Pp][Oo]_1'
+    """
+    posix_dir = str(path_base_dir).replace("\\", "/")
+    if fold_case or not windows:
+        return wcmatch.glob.escape(_as_compared(posix_dir, fold_case=fold_case))
+    return "".join(_either_case(char) for char in posix_dir)
+
+
+def _either_case(char: str) -> str:
+    """*char* as a glob that matches it in either case; a character without two cases stays escaped."""
+    upper, lower = char.upper(), char.lower()
+    if upper != lower and len(upper) == 1 and len(lower) == 1:
+        return f"[{upper}{lower}]"
+    return wcmatch.glob.escape(char)
+
+
 def create_rule_variations(
     *,
     pattern: str,
@@ -1780,10 +1811,7 @@ def create_rule_variations(
     >>> path_base = pathlib.Path(__file__).parent.resolve()
 
     """
-    # the directory is matched literally: "a[1]" must not act as a character class
-    # git compares the directory of a .gitignore, and the work tree an absolute path lies in, as it
-    # compares names, so it is folded with the pattern
-    str_path_base_dir = wcmatch.glob.escape(_as_compared(str(path_base_dir).replace("\\", "/"), fold_case=fold_case))
+    str_path_base_dir = _base_dir_glob(path_base_dir, fold_case=fold_case)
     l_rules: list[IgnoreRule] = list()
 
     if match_anchored:
