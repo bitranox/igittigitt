@@ -381,33 +381,6 @@ _GLOB_CHARS = frozenset("*?[\\")
 #: A rule glob that is "<base>/**/<one segment>": git's pattern without a slash.
 _GLOBSTAR_TAIL = re.compile(r"^(?P<base>.*?)/\*\*/(?P<tail>[^/]*)$", re.S)
 _ESCAPED_CHAR = re.compile(r"\\(.)", re.S)
-#: wcmatch writes its flags inline at the start, e.g. ``^(?si:...)`` on Windows.
-_LEADING_FLAGS = re.compile(r"\^?\(\?([a-zA-Z]+)[:)]")
-
-
-def _is_case_insensitive(pattern: "re.Pattern[str]") -> bool:
-    """Whether *pattern* ignores case.
-
-    wcmatch ignores case on Windows by writing the flag inline (``^(?si:...)``),
-    which ``pattern.flags`` does not report, so the pattern text is read too.
-
-    >>> _is_case_insensitive(re.compile(r"^(?si:abc)$")), _is_case_insensitive(re.compile(r"^(?s:abc)$"))
-    (True, False)
-    """
-    if pattern.flags & re.IGNORECASE:
-        return True
-    leading = _LEADING_FLAGS.match(pattern.pattern)
-    return bool(leading and "i" in leading.group(1))
-
-
-@functools.lru_cache(maxsize=8)
-def _globs_ignore_case(flags: int) -> bool:
-    """Whether wcmatch matches case-insensitively with *flags* on this platform.
-
-    It is the same for every pattern, so it is read once from a trivial glob rather than from
-    each rule's regex: compiling every rule up front would cost more than a short match run saves.
-    """
-    return _is_case_insensitive(re.compile(wcmatch.glob.translate(["x"], flags=flags)[0][0]))
 
 
 @dataclass(frozen=True, slots=True)
@@ -420,7 +393,7 @@ class _RuleShape:
 
 
 @functools.lru_cache(maxsize=4096)
-def _rule_shape(pattern_glob: str, case_insensitive: bool) -> _RuleShape:
+def _rule_shape(pattern_glob: str) -> _RuleShape:
     """Classify *pattern_glob* for the index; pure, so callers building many small indexes share it.
 
     Only a ``<literal base>/**/<one segment>`` glob is decided by the path's last segment;
@@ -433,12 +406,10 @@ def _rule_shape(pattern_glob: str, case_insensitive: bool) -> _RuleShape:
     tail = split["tail"]
     if _GLOB_CHARS & set(_ESCAPED_CHAR.sub("", split["base"])) or not tail or not base or base.endswith("/"):
         return _RuleShape("path")
-    if case_insensitive and not tail.isascii():
-        return _RuleShape("name", base, tail)
     if not _GLOB_CHARS & set(tail):
-        return _RuleShape("literal", base, tail.lower() if case_insensitive else tail)
+        return _RuleShape("literal", base, tail)
     if tail[0] == "*" and not _GLOB_CHARS & set(tail[1:]):
-        return _RuleShape("suffix", base, tail[1:].lower() if case_insensitive else tail[1:])
+        return _RuleShape("suffix", base, tail[1:])
     return _RuleShape("name", base, tail)
 
 
@@ -495,29 +466,6 @@ def _required_literal(pattern_glob: str) -> str:
     return "".join(run) or last
 
 
-def _scan_needle(pattern_glob: str, case_insensitive: bool) -> str:
-    """The literal a path must contain for *pattern_glob* to match it, as ``_haystack`` spells it.
-
-    Under a case-insensitive glob it is lower-cased, and only an ASCII literal is kept: the regex
-    engine's case folding of other characters (the Kelvin sign, the long s) is not ``str.lower``.
-    """
-    literal = _required_literal(pattern_glob)
-    if not case_insensitive:
-        return literal
-    return literal.lower() if literal.isascii() else ""
-
-
-def _haystack(text: str, case_insensitive: bool) -> str | None:
-    """*text* in the form a ``_scan_needle`` is looked for in, or ``None`` when no needle may rule it out.
-
-    A case-insensitive regex folds some non-ASCII characters onto ASCII ones (the long s matches
-    ``s``) in ways ``str.lower`` does not, so non-ASCII text is never ruled out by a needle.
-    """
-    if not case_insensitive:
-        return text
-    return text.lower() if text.isascii() else None
-
-
 @dataclass(frozen=True, slots=True)
 class _NameEntry:
     """A rule that git decides by the path's last segment alone, below one base directory."""
@@ -555,9 +503,8 @@ class _RuleIndex:
     matching rule index wins, which is exactly what the reverse scan over all rules
     returned. Memory is bounded by the number of rules, never by the paths asked.
 
-    A path whose last segment is not ASCII, under a rule that ignores case (Windows),
-    falls back to the full scan: the regex engine's case folding (``K`` and the
-    Kelvin sign, say) is not ``str.lower``.
+    The globs compare case on every OS (``CASE`` in ``_WCMATCH_FLAGS``), so a name is
+    looked up as it is spelled; ``fold_case`` lowers rules and paths before they get here.
     """
 
     def __init__(self, rules: "list[IgnoreRule]") -> None:
@@ -568,7 +515,6 @@ class _RuleIndex:
         self._literal: dict[str, list[_NameEntry]] = {}
         self._suffix: dict[str, list[_NameEntry]] = {}
         self._scan: list[_ScanEntry] = []
-        self._case_insensitive = _globs_ignore_case(_WCMATCH_FLAGS)
         self._max_suffix = 0
         self._last_indexed: IgnoreRule | None = None
         self._extend()
@@ -604,10 +550,9 @@ class _RuleIndex:
         self._max_suffix = max((len(suffix) for suffix in self._suffix), default=0)
 
     def _add(self, index: int, rule: IgnoreRule) -> None:
-        shape = _rule_shape(rule.pattern_glob, self._case_insensitive)
-        case_insensitive = self._case_insensitive
+        shape = _rule_shape(rule.pattern_glob)
         if shape.kind == "path":
-            needle = _scan_needle(rule.pattern_glob, case_insensitive)
+            needle = _required_literal(rule.pattern_glob)
             pattern = _compiled_pattern(rule.pattern_glob)
             self._scan.append(
                 _ScanEntry(index=index, rule=rule, base_id=-1, pattern=pattern, on_name=False, needle=needle)
@@ -615,7 +560,7 @@ class _RuleIndex:
             return
         base_id = self._base_id(shape.base)
         if shape.kind == "name":
-            needle = _scan_needle(shape.key, case_insensitive)
+            needle = _required_literal(shape.key)
             pattern = _compiled_pattern(shape.key)
             self._scan.append(
                 _ScanEntry(index=index, rule=rule, base_id=base_id, pattern=pattern, on_name=True, needle=needle)
@@ -628,20 +573,16 @@ class _RuleIndex:
         base_id = self._base_ids.get(base)
         if base_id is None:
             base_id = self._base_ids[base] = len(self._base_patterns)
-            flags = re.IGNORECASE if self._case_insensitive else 0
-            self._base_patterns.append(re.compile(re.escape(base) + "/", flags))
+            self._base_patterns.append(re.compile(re.escape(base) + "/"))
         return base_id
 
     def highest_match(self, str_path: str, is_file: bool) -> int:
         """Index of the last rule matching *str_path*, or -1; dir-only rules skip files."""
         name = str_path[str_path.rfind("/") + 1 :]
-        if self._case_insensitive and not name.isascii():
-            return self._scan_all(str_path, is_file)
-        key = name.lower() if self._case_insensitive else name
         below: dict[int, bool] = {}
-        best = self._best_by_name(self._literal.get(key, ()), str_path, is_file, best=-1, below=below)
-        for start in range(max(0, len(key) - self._max_suffix), len(key) + 1) if self._suffix else ():
-            entries = self._suffix.get(key[start:], ())
+        best = self._best_by_name(self._literal.get(name, ()), str_path, is_file, best=-1, below=below)
+        for start in range(max(0, len(name) - self._max_suffix), len(name) + 1) if self._suffix else ():
+            entries = self._suffix.get(name[start:], ())
             best = self._best_by_name(entries, str_path, is_file, best=best, below=below)
         return self._best_by_scan(str_path, name, is_file, best=best, below=below)
 
@@ -670,15 +611,12 @@ class _RuleIndex:
         return best
 
     def _best_by_scan(self, str_path: str, name: str, is_file: bool, *, best: int, below: dict[int, bool]) -> int:
-        path_haystack = _haystack(str_path, self._case_insensitive)
-        name_haystack = _haystack(name, self._case_insensitive)
         for entry in self._scan:  # highest index first, so the first hit is the answer
             if entry.index <= best:
                 break
             if is_file and not entry.rule.match_file:
                 continue
-            haystack = name_haystack if entry.on_name else path_haystack
-            if entry.needle and haystack is not None and entry.needle not in haystack:
+            if entry.needle and entry.needle not in (name if entry.on_name else str_path):
                 continue
             if not entry.on_name:
                 hit = entry.pattern.match(str_path) is not None
@@ -687,13 +625,6 @@ class _RuleIndex:
             if hit:
                 return entry.index
         return best
-
-    def _scan_all(self, str_path: str, is_file: bool) -> int:
-        for index in range(len(self._rules) - 1, -1, -1):
-            rule = self._rules[index]
-            if (rule.match_file or not is_file) and _globmatch(str_path, rule.pattern_glob):
-                return index
-        return -1
 
 
 class _BaseParser:

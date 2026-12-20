@@ -44,7 +44,7 @@ The anchoring decision (`get_match_anchored`) is taken before these rewrites, so
 git ignores case when `core.ignorecase` is true, which `git init` sets on a file system that ignores
 case. igittigitt does not read git's configuration; the operating system decides.
 
-- On macOS the parsers fold case as git does (`fold_case`, whose default comes from
+- On macOS and Windows the parsers fold case as git does (`fold_case`, whose default comes from
   `_folds_case_like_git`). A rule is written in lower case when it is read, its base directory
   included, and `_highest_rule_index` and `_leads_to_a_match`, the two places every path goes
   through, put the path into lower case. Everything after that compares case exactly.
@@ -55,7 +55,7 @@ case. igittigitt does not read git's configuration; the operating system decides
   a bracket (`[A]`) matches nothing. For a range it also tries the letter in upper case, so `[A-C]`
   is written with `a-c` beside it, and `[[:upper:]]` counts every letter.
 - wcmatch would ignore case on Windows by itself, with the regex flag above. igittigitt passes it
-  `CASE`, so it compares case on every OS, and `fold_case` is on by default on Windows as on macOS.
+  `CASE`, so the globs compare case on every OS and `fold_case` alone decides.
 
 ### Runs of asterisks
 
@@ -79,9 +79,7 @@ decided by the path's last segment: a literal segment through a dictionary, a `*
 through a dictionary of suffixes, any other one-segment glob by a regex on the segment;
 a base check confirms the path lies below the rule's directory. Every other rule is matched
 on the full path. The highest matching rule position wins, which is what a reverse scan over
-the list returned. Where the globs ignore case (Windows) a name that is not ASCII is matched
-by the full scan, since `str.lower` does not fold like the regex engine. The index grows
-with appended rules and is rebuilt when `rules` changed any other way.
+the list returned. The index grows with appended rules and is rebuilt when `rules` changed any other way.
 
 `parse_rule_files` walks the tree in sorted order, reads each rule file when the walk meets
 it, and does not enter a directory the rules read so far exclude; then it puts the rules into
