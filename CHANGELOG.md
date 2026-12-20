@@ -23,6 +23,8 @@ MINOR for backwards-compatible functionality, PATCH for backwards-compatible fix
 
 - The `python-gitignore` skill says which part of a rule `fold_case=False` compares on Windows and
   on other systems.
+- The README's git compatibility table has a column for pathspec master (unreleased, commit
+  `2652cc4`) beside pathspec 1.1.1, and its column titles name the versions measured.
 
 ## [2.8.1] - 2026-12-20
 

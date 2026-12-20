@@ -9,8 +9,13 @@
 
 Run it with ``uv run scripts/compare_git_compat.py``: uv installs this checkout of igittigitt and
 the two other libraries at the versions the README names into an environment of their own. Every
-case of ``CASES`` is laid out on disk, each path is put to git and to the three libraries, and the
+case of ``CASES`` is laid out on disk, each path is put to git and to the libraries, and the
 answers are compared with the rows README.md publishes for the operating system the run is on.
+
+The table also has a column for pathspec at an unreleased commit of its master branch. One
+environment holds one pathspec, so ``pathspec_master_worker.py`` answers for that column in a
+second process: uv installs the commit its header pins, which needs network access on the first
+run. The worker reports the commit it imported, and the run stops unless it is ``PATHSPEC_MASTER``.
 
 The table has one row per case and operating system (Linux, Windows, macOS), and one run measures
 only its own. ``--json`` writes a run's measurements; ``--write-readme`` takes the JSON of one run
@@ -30,6 +35,7 @@ import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,14 +48,29 @@ from typing import TYPE_CHECKING, Protocol, cast
 import igittigitt
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
-README = Path(__file__).resolve().parent.parent / "README.md"
-LIBRARIES = ("igittigitt", "pathspec", "gitignore_parser")
+SCRIPTS = Path(__file__).resolve().parent
+README = SCRIPTS.parent / "README.md"
+#: The releases this script's header pins; the README's column titles name them.
+PATHSPEC_RELEASE, GITIGNORE_PARSER_RELEASE = "1.1.1", "0.1.13"
+#: The pathspec commit the header of ``pathspec_master_worker.py`` pins.
+PATHSPEC_MASTER = "2652cc449c08370a395764594b46a78d5b4ad139"
+#: Seconds the worker may take; its first run clones and builds pathspec.
+WORKER_TIMEOUT = 600
+#: The libraries as fields of ``Measurement``, in the order of the table's columns.
+LIBRARIES = ("igittigitt", "pathspec", "pathspec_master", "gitignore_parser")
+#: The titles of the libraries' columns.
+TITLES = (
+    "igittigitt",
+    f"pathspec {PATHSPEC_RELEASE}",
+    "pathspec master",
+    f"gitignore_parser {GITIGNORE_PARSER_RELEASE}",
+)
 #: The operating systems of the table, in the order of its rows.
 SYSTEMS = ("Linux", "Windows", "macOS")
 _SYSTEM_OF_PLATFORM = {"linux": "Linux", "win32": "Windows", "darwin": "macOS"}
-HEADER = ("Rules", "Path", "OS", "git", *LIBRARIES)
+HEADER = ("Rules", "Path", "OS", "git", *TITLES)
 #: The header row and the separator row below it.
 _HEADER_LINES = 2
 EXIT_OK, EXIT_DIFFERS, EXIT_CANNOT_RUN = 0, 1, 2
@@ -84,9 +105,13 @@ class Case:
         return self.asked or self.files
 
 
+#: One path under one ``.gitignore``: the rules and the path.
+Pair = tuple[tuple[str, ...], str]
+
+
 @dataclass(frozen=True)
 class Measurement:
-    """The four answers for one path under one ``.gitignore`` on one operating system."""
+    """The answers of git and each library for one path under one ``.gitignore`` on one system."""
 
     rules: tuple[str, ...]
     path: str
@@ -94,12 +119,13 @@ class Measurement:
     git: Answer
     igittigitt: Answer
     pathspec: Answer
+    pathspec_master: Answer
     gitignore_parser: Answer
 
     @property
     def cells(self) -> tuple[Answer, ...]:
         """The answers in the order of the table's columns."""
-        return (self.git, self.igittigitt, self.pathspec, self.gitignore_parser)
+        return (self.git, self.igittigitt, self.pathspec, self.pathspec_master, self.gitignore_parser)
 
     @classmethod
     def from_json(cls, record: dict[str, object]) -> Measurement:
@@ -206,11 +232,98 @@ def load_competitors() -> Competitors:
 
     Raises:
         ModuleNotFoundError: One of them is not installed in this environment.
+        RuntimeError: One of them is not the release the table's column title names.
     """
+    for name, pinned in (("pathspec", PATHSPEC_RELEASE), ("gitignore_parser", GITIGNORE_PARSER_RELEASE)):
+        if version(name) != pinned:
+            raise RuntimeError(f"{name} {version(name)} is installed, the table names {pinned}")
     return Competitors(
         git_ignore_spec=cast("_GitIgnoreSpec", importlib.import_module("pathspec").GitIgnoreSpec),
         parse_gitignore=cast("_ParseGitignore", importlib.import_module("gitignore_parser").parse_gitignore),
     )
+
+
+@dataclass(frozen=True)
+class WorkerReply:
+    """What ``pathspec_master_worker.py`` printed.
+
+    Attributes:
+        commit: The git commit of the pathspec it imported, None for a release from an index.
+        version: pathspec's own version string, which master shares with the release before it.
+        answers: One answer per pair of the request, in its order.
+    """
+
+    commit: str | None
+    version: str
+    answers: tuple[Answer, ...]
+
+    @classmethod
+    def from_json(cls, raw: bytes) -> WorkerReply:
+        """The reply as the worker printed it.
+
+        Raises:
+            ValueError: It is not the worker's JSON object, or names an unknown answer.
+        """
+        loaded: object = json.loads(raw)
+        reply = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
+        commit, worker_version, answers = reply.get("commit"), reply.get("version"), reply.get("answers")
+        if (
+            not isinstance(answers, list)
+            or not isinstance(worker_version, str)
+            or not isinstance(commit, (str, type(None)))
+        ):
+            raise ValueError(f"not the reply of pathspec_master_worker.py: {raw[:200]!r}")
+        return cls(commit, worker_version, tuple(Answer(str(word)) for word in cast("list[object]", answers)))
+
+
+def run_worker_in_uv(request: bytes) -> bytes:
+    """Run ``pathspec_master_worker.py`` with uv, which installs the pathspec commit its header pins.
+
+    Raises:
+        RuntimeError: uv is not on PATH, or the worker failed or did not finish in time.
+    """
+    if shutil.which("uv") is None:
+        raise RuntimeError("uv is not on PATH: it installs pathspec master for the table's column")
+    # VIRTUAL_ENV names the environment of this script's own run: the worker must get its own.
+    env = {key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"}
+    try:
+        result = subprocess.run(
+            ["uv", "run", "--no-config", "--script", "pathspec_master_worker.py"],  # noqa: S607 - uv is found on PATH: no absolute path names it on every OS
+            cwd=SCRIPTS,
+            env=env,
+            input=request,
+            capture_output=True,
+            timeout=WORKER_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"pathspec master did not answer within {WORKER_TIMEOUT} seconds") from exc
+    if result.returncode != 0:
+        raise RuntimeError(f"pathspec master did not answer: {result.stderr.decode(errors='replace').strip()}")
+    return result.stdout
+
+
+def ask_pathspec_master(
+    pairs: Sequence[Pair], *, run: Callable[[bytes], bytes] = run_worker_in_uv
+) -> dict[Pair, Answer]:
+    """pathspec master's answer for each pair, from one run of the worker.
+
+    Args:
+        pairs: The rules and paths to ask about.
+        run: Hands the request to the worker and returns what it printed.
+
+    Raises:
+        RuntimeError: The worker did not run ``PATHSPEC_MASTER``, or *run* failed.
+        ValueError: The reply is not the worker's, or does not answer every pair.
+    """
+    request = json.dumps([[list(rules), path] for rules, path in pairs]).encode("ascii")
+    reply = WorkerReply.from_json(run(request))
+    if reply.commit != PATHSPEC_MASTER:
+        ran = f"commit {reply.commit}" if reply.commit else "a release"
+        raise RuntimeError(f"the worker ran pathspec {reply.version} from {ran}, not commit {PATHSPEC_MASTER}")
+    if len(reply.answers) != len(pairs):
+        raise ValueError(f"the worker answered {len(reply.answers)} of {len(pairs)} pairs")
+    return dict(zip(pairs, reply.answers, strict=True))
 
 
 def current_system(platform: str = sys.platform) -> str:
@@ -272,8 +385,13 @@ def _lay_out(case: Case, root: Path) -> None:
         (root / name).symlink_to(target, target_is_directory=True)
 
 
-def measure(case: Case, competitors: Competitors, system: str) -> Iterator[Measurement]:
-    """Lay the case out in a temporary repository and ask all four tools about each path."""
+def measure(
+    case: Case, competitors: Competitors, system: str, *, master: Mapping[Pair, Answer]
+) -> Iterator[Measurement]:
+    """Lay the case out in a temporary repository and ask git and each library about each path.
+
+    pathspec master was asked in another process; *master* holds its answers.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         # Resolved: the temporary directory sits behind a symlink on macOS (/var) and may be
         # written in short 8.3 form on Windows; a library must not be judged on that spelling.
@@ -300,6 +418,7 @@ def measure(case: Case, competitors: Competitors, system: str) -> Iterator[Measu
                 git=_git_answer(root, path),
                 igittigitt=_answer(lambda path=path: ask_igittigitt(path)),
                 pathspec=_answer(lambda path=path: ask_pathspec(path)),
+                pathspec_master=master[case.rules, path],
                 gitignore_parser=_answer(lambda path=path: ask_gitignore_parser(path)),
             )
 
@@ -361,12 +480,17 @@ def readme_rows(text: str) -> list[ReadmeRow]:
     return rows
 
 
+def _red(word: str) -> str:
+    return rf"$\color{{red}}{{\textsf{{{word}}}}}$"
+
+
+#: Every cell the table can hold: an answer, plain or in red.
+_ANSWER_CELLS = frozenset(word for answer in Answer for word in (answer.value, _red(answer.value)))
+
+
 def expected_cells(measured: Measurement) -> tuple[str, ...]:
     """The measurement as README cells: an answer that differs from git's is written in red."""
-    return tuple(
-        cell.value if cell is measured.git else rf"$\color{{red}}{{\textsf{{{cell.value}}}}}$"
-        for cell in measured.cells
-    )
+    return tuple(cell.value if cell is measured.git else _red(cell.value) for cell in measured.cells)
 
 
 def _counts(measurements: Sequence[Measurement]) -> str:
@@ -375,24 +499,48 @@ def _counts(measurements: Sequence[Measurement]) -> str:
     return f"on {len({m.rules for m in one_system})} cases ({len(one_system)} paths)"
 
 
-def stale_readme(text: str, measurements: Sequence[Measurement]) -> list[str]:
-    """Say where the published section disagrees with the measurements, one line per finding.
-
-    Only the rows of the systems measured are compared; every case must have one row per system.
-    """
-    by_key = {(m.rules, m.path, m.system): m for m in measurements}
-    measured_systems = {m.system for m in measurements}
+def _text_findings(text: str, measurements: Sequence[Measurement]) -> list[str]:
     findings: list[str] = []
     counts = _counts(measurements)
     if counts not in text:
         findings.append(f"the text does not say '{counts}'")
-    rows = readme_rows(text)
+    if PATHSPEC_MASTER[:7] not in text:
+        findings.append(f"the text does not name pathspec master's commit {PATHSPEC_MASTER[:7]}")
+    return findings
+
+
+def _missing_systems(rows: Sequence[ReadmeRow]) -> list[str]:
+    findings: list[str] = []
     for rules_cell, path_cell in dict.fromkeys((row.rules_cell, row.path_cell) for row in rows):
         systems = tuple(row.system for row in rows if (row.rules_cell, row.path_cell) == (rules_cell, path_cell))
         if systems != SYSTEMS:
             findings.append(f"{rules_cell} on {path_cell}: rows for {', '.join(systems)}, not {', '.join(SYSTEMS)}")
+    return findings
+
+
+def _unanswered_cells(row: ReadmeRow) -> list[str]:
+    name = f"{' then '.join(row.rules)} on {', '.join(row.paths)} ({row.system})"
+    return [
+        f"{name}: {title} holds '{cell}', not an answer"
+        for title, cell in zip(("git", *TITLES), row.cells, strict=False)
+        if cell not in _ANSWER_CELLS
+    ]
+
+
+def stale_readme(text: str, measurements: Sequence[Measurement]) -> list[str]:
+    """Say where the published section disagrees with the measurements, one line per finding.
+
+    The rows of the systems measured are compared with the measurements. The rows of the other
+    systems are only checked to hold answers: ``not measured`` in a cell waits for that system's
+    run, and a run on any system reports it. Every case must have one row per system.
+    """
+    by_key = {(m.rules, m.path, m.system): m for m in measurements}
+    measured_systems = {m.system for m in measurements}
+    rows = readme_rows(text)
+    findings = _text_findings(text, measurements) + _missing_systems(rows)
     for row in rows:
         if row.system not in measured_systems:
+            findings += _unanswered_cells(row)
             continue
         for path in row.paths:
             name = f"{' then '.join(row.rules)} on {path} ({row.system})"
@@ -466,18 +614,35 @@ def load_measurements(files: Sequence[Path]) -> list[Measurement]:
     return measurements
 
 
+def _versions() -> dict[str, str]:
+    """The version of each library, and the commit of pathspec master."""
+    return {
+        "igittigitt": version("igittigitt"),
+        "pathspec": version("pathspec"),
+        "pathspec master": PATHSPEC_MASTER,
+        "gitignore_parser": version("gitignore_parser"),
+    }
+
+
 def _report(measurements: Sequence[Measurement], stale: Sequence[str]) -> str:
-    lines = [f"{'rules':34} {'path':30} {'os':8} {'git':12} " + " ".join(f"{name:16}" for name in LIBRARIES)]
+    widths = [max(len(title), 13) for title in TITLES]
+    lines = [
+        f"{'rules':34} {'path':30} {'os':8} {'git':12} "
+        + " ".join(title.ljust(width) for title, width in zip(TITLES, widths, strict=True))
+    ]
     lines += [
         f"{' | '.join(m.rules):34} {m.path:30} {m.system:8} {m.git.value:12} "
-        + " ".join(f"{cell.value + ('' if cell is m.git else ' *'):16}" for cell in m.cells[1:])
+        + " ".join(
+            (cell.value + ("" if cell is m.git else " *")).ljust(width)
+            for cell, width in zip(m.cells[1:], widths, strict=True)
+        )
         for m in measurements
     ]
     differs = sum(m.igittigitt is not m.git for m in measurements)
     lines += [
         "",
         "* differs from git",
-        " ".join(f"{name} {version(name)}" for name in LIBRARIES),
+        ", ".join(f"{name} {found}" for name, found in _versions().items()),
         f"{len(measurements)} answers, igittigitt differs from git on {differs}",
         *(f"README.md is stale: {finding}" for finding in stale),
     ]
@@ -486,7 +651,7 @@ def _report(measurements: Sequence[Measurement], stale: Sequence[str]) -> str:
 
 def _envelope(measurements: Sequence[Measurement], stale: Sequence[str], error: str | None) -> str:
     data = {
-        "versions": {name: version(name) for name in LIBRARIES} if error is None else {},
+        "versions": _versions() if error is None else {},
         "measurements": [asdict(m) for m in measurements],
         "stale_readme": list(stale),
         "error": error,
@@ -501,7 +666,8 @@ def _run(write_from: Sequence[Path]) -> tuple[list[Measurement], list[str]]:
     else:
         competitors = load_competitors()
         system = current_system()
-        measurements = [m for case in CASES for m in measure(case, competitors, system)]
+        master = ask_pathspec_master(list(dict.fromkeys((case.rules, path) for case in CASES for path in case.paths)))
+        measurements = [m for case in CASES for m in measure(case, competitors, system, master=master)]
     try:
         stale = stale_readme(README.read_text(encoding="utf-8"), measurements)
     except ValueError as exc:

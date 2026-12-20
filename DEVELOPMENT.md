@@ -78,9 +78,10 @@ without arguments: it shows that the default fits the OS it runs on.
 ### The README's comparison table
 
 `scripts/compare_git_compat.py` measures the "Git compatibility" table of `README.md`: it asks git,
-igittigitt (this checkout), pathspec and gitignore_parser about every path of its `CASES` and
-compares the answers with the table's rows for the operating system it runs on. The table has a
-row for Linux, Windows and macOS per case.
+igittigitt (this checkout), pathspec (the latest release), pathspec master (a pinned, unreleased
+commit) and gitignore_parser about every path of its `CASES` and compares the answers with the
+table's rows for the operating system it runs on. The table has a row for Linux, Windows and macOS
+per case.
 
 ```bash
 uv run scripts/compare_git_compat.py          # --json for machine-readable output
@@ -93,8 +94,25 @@ README is current, 1 when not (each stale cell is named), and 2 when it could no
 row, add the case to `CASES`, add a row for it to the README table (Rules and Path in the first of
 its three rows, Linux, Windows and macOS below), save the `--json` output of one run on each system,
 and rewrite the table's answers with `--write-readme`; correct the case and path counts in the text
-above the table if they changed. After raising a pinned version, change the versions the README
-names as well. `make testintegration` runs the same comparison for the system it runs on.
+above the table if they changed. A cell that waits for its system's run holds `not measured`: a run
+on any system reports it until `--write-readme` fills it. `make testintegration` runs the same
+comparison for the system it runs on.
+
+One environment holds one pathspec, so the "pathspec master" column comes from a second process:
+`scripts/pathspec_master_worker.py`, which the script runs with `uv run --script` and which gets
+the rules and paths as JSON on stdin (pathspec matches strings and never looks at the disk). uv
+installs the commit pinned in the worker's header from GitHub, so the script needs `uv` on `PATH`
+and, on its first run, network access; without them it exits 2. The worker reports the commit it
+imported, and the script stops unless that is its `PATHSPEC_MASTER`.
+
+The column titles name the versions (`pathspec 1.1.1`, `gitignore_parser 0.1.13`) and the text
+above the table names the master commit, so the script reports a README that does not follow the
+pins. To raise a pinned release, change it in the script's header and in `PATHSPEC_RELEASE` or
+`GITIGNORE_PARSER_RELEASE`, then the column title and the versions the README's text names. To
+move pathspec master to a newer commit, change the commit in the worker's header and in
+`PATHSPEC_MASTER`, then the commit the README's text names and links. When pathspec releases what
+master holds, pin that release as `PATHSPEC_RELEASE` and either move master to a newer commit or
+drop the column. Then measure on each system and rewrite the table with `--write-readme`.
 
 ## Versioning & Metadata
 
